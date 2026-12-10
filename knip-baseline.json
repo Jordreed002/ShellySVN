@@ -64,7 +64,6 @@
     "src/__test-utils__/test-helpers.ts::exports::wait",
     "src/__test-utils__/test-helpers.ts::types::MockFn",
     "src/__test-utils__/test-helpers.ts::types::ResolvedType",
-    "src/main/__tests__/mocks/MockSvnExecutor.ts::exports::mockSvn",
     "src/main/auth-cache.ts::exports::authCache",
     "src/main/hooks/HookExecutor.ts::exports::executeHook",
     "src/main/hooks/HookExecutor.ts::exports::notifyHookExecution",

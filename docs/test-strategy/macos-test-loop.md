@@ -42,8 +42,8 @@ pull-at-start / commit-push-at-end and keeps its tests in disjoint
 ## Prioritized backlog
 
 One item ≈ one iteration. Reuse `src/__test-utils__/electron-api-mock.ts`
-(extend to accept `platform: 'darwin'`; defaults to `'linux'`),
-`src/__test-utils__/test-helpers.ts`, and `src/main/__tests__/mocks/MockSvnExecutor.ts`.
+(extend to accept `platform: 'darwin'`; defaults to `'linux'`) and
+`src/__test-utils__/test-helpers.ts`.
 Prefer deterministic, platform-stubbed tests (via `Object.defineProperty(process,
 'platform', …)` or `vi.hoisted` electron mocks) so they pass on every OS; add a
 few real-darwin checks guarded by `test.skip(process.platform !== 'darwin')`
