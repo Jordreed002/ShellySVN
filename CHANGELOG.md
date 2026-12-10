@@ -38,6 +38,7 @@ This prerelease is available on the Preview update channel. Beta installers may 
 - The redesigned Home screen and working-copy sidebar bring repository status, update controls, and recent activity into the workspace. Settings are organized into navigable sections.
 - Large working-copy scans and repository diagnostics run asynchronously. The file explorer and Changes dialog show loading state while scans finish, and local status views share a single recursive scan.
 - Revision diffs open directly from the history graph. The History screen loads on demand, and the production renderer is minified to reduce startup JavaScript.
+- macOS installers bundle Subversion 1.15. The default checkout format remains compatible with Subversion 1.14 clients.
 - Failure notifications now carry the real SVN error: mutation handlers broadcast the failure detail (message, error code, category, cancellation) over a new `svn:mutationFailed` event, and the notification center replaces "The operation did not report success" with the actual cause — e.g. authentication failures, conflicts, or "Operation cancelled" — with multi-line stderr collapsed to its first line
 - React Query caches are centrally keyed and invalidated on relocate/switch; every query now runs under an IPC timeout with shared error-and-retry panels instead of unbounded spinners
 - Dialogs gained a shared base with focus traps, top-most-only Escape, focus restoration, and persisted geometry

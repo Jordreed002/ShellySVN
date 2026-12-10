@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { verifySvnVersion } from './verify-svn-binary-version.mjs';
 
 const resourcesRoot = resolve(process.argv[2] || '');
 const expectedTarget = process.argv[3] || `${process.platform}-${process.arch}`;
@@ -51,10 +52,11 @@ const svn = spawnSync(svnPath, ['--version', '--quiet'], {
 });
 if (svn.error || svn.status !== 0) throw new Error('The exact packaged SVN_BIN failed to execute.');
 const actualVersion = String(svn.stdout).trim();
-if (actualVersion !== manifest.files.svn.version || !/^1\.14\.\d+$/.test(actualVersion)) {
+if (actualVersion !== manifest.files.svn.version) {
   throw new Error(
     `Packaged SVN reported ${actualVersion || '(empty)'}; manifest declares ${manifest.files.svn.version}.`
   );
 }
+verifySvnVersion(actualVersion, expectedTarget);
 
 console.log(`Verified packaged ${expectedTarget} resources and SVN_BIN ${actualVersion}.`);
