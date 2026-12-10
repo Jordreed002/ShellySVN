@@ -145,6 +145,27 @@ describe('svn-diagnostics', () => {
     expect(diagnostics.svnVersionWarning).toBeUndefined();
   });
 
+  it('starts independent diagnostics probes concurrently with a shared cancellation signal', async () => {
+    const version = Promise.withResolvers<string>();
+    const infoStarted = Promise.withResolvers<AbortSignal>();
+    mockState.runSvnText.mockImplementation(
+      (args: string[], options: { signal: AbortSignal }) => {
+        if (args[0] === '--version') return version.promise;
+        infoStarted.resolve(options.signal);
+        return Promise.reject(new Error('not a working copy'));
+      }
+    );
+
+    const diagnostics = getDiagnostics('C:\\wc');
+    const signal = await infoStarted.promise;
+    expect(mockState.runSvnText).toHaveBeenCalledWith(['--version', '--quiet'], { signal });
+    version.resolve('1.14.2');
+    await expect(diagnostics).resolves.toMatchObject({
+      svnVersion: '1.14.2',
+      isValidWorkingCopy: false,
+    });
+  });
+
   it('flags SVN versions below the advanced workflow baseline', async () => {
     mockState.runSvnText.mockImplementation(async (args: string[]) => {
       if (args[0] === '--version') return '1.13.0\n';

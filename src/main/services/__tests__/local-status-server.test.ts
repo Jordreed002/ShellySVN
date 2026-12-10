@@ -5,6 +5,7 @@ import { join } from 'path';
 import { createConnection, createServer as createNetServer, type AddressInfo } from 'net';
 import { request as httpRequest } from 'http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 
 const mockIpcMainHandle = vi.hoisted(() => vi.fn());
 
@@ -27,6 +28,20 @@ import { getStatusService } from '../status-service';
 let server: LocalStatusServer | null = null;
 let tempDir: string | null = null;
 const TEST_TOKEN = 'test-status-token';
+
+function cacheModifiedPath() {
+  const path = 'C:\\repo';
+  const workingCopy = { path, entries: [], revision: 0 };
+  getStatusService().setSnapshot(path, {
+    filesystem: {
+      directStatus: {},
+      allEntries: [{ status: 'M', fullPath: 'C:\\repo\\src\\file.ts' }],
+    },
+    workingCopy,
+    summary: summarizeSvnStatus(workingCopy.entries),
+    estimatedBytes: 1024,
+  });
+}
 
 function authHeader(token: string = TEST_TOKEN): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
@@ -66,7 +81,10 @@ function httpJson(
   });
 }
 
-async function listenBlocker(): Promise<{ server: ReturnType<typeof createNetServer>; port: number }> {
+async function listenBlocker(): Promise<{
+  server: ReturnType<typeof createNetServer>;
+  port: number;
+}> {
   const blocker = createNetServer();
   const port = await new Promise<number>((resolve, reject) => {
     blocker.once('error', reject);
@@ -150,10 +168,7 @@ describe('LocalStatusServer', () => {
   });
 
   it('serves cached path status over the local socket', async () => {
-    getStatusService().setDeepStatus('C:\\repo', {
-      directStatus: {},
-      allEntries: [{ status: 'M', fullPath: 'C:\\repo\\src\\file.ts' }],
-    });
+    cacheModifiedPath();
 
     const { socketPath } = await createStartedServer();
 
@@ -374,10 +389,7 @@ describe('LocalStatusServer — loopback HTTP transport', () => {
   });
 
   it('serves path status over HTTP with the correct token', async () => {
-    getStatusService().setDeepStatus('C:\\repo', {
-      directStatus: {},
-      allEntries: [{ status: 'M', fullPath: 'C:\\repo\\src\\file.ts' }],
-    });
+    cacheModifiedPath();
     const { server: started } = await createStartedServer();
 
     const response = await httpJson(started.httpPort as number, {

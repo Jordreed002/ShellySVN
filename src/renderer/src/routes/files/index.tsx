@@ -14,13 +14,16 @@ export const Route = createFileRoute('/files/')({
       </RouteErrorBoundary>
     );
   },
-  validateSearch: (search: Record<string, unknown>): { path: string; dialog?: 'problems' } => {
+  validateSearch: (
+    search: Record<string, unknown>
+  ): {
+    path: string;
+    dialog?: 'changes' | 'problems';
+  } => {
     return {
       path: typeof search.path === 'string' && search.path ? search.path : '/',
       dialog:
-        typeof search.dialog === 'string' && search.dialog === 'problems'
-          ? ('problems' as const)
-          : undefined,
+        search.dialog === 'changes' || search.dialog === 'problems' ? search.dialog : undefined,
     };
   },
 });

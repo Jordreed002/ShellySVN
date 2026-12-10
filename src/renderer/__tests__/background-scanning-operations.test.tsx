@@ -85,9 +85,10 @@ describe('background scanning and active SVN operations', () => {
     await waitFor(() => {
       expect(result.current.scan.isScanning).toBe(true);
     });
-    expect(svnStatus).toHaveBeenCalledWith('/repo', {
-      signal: expect.any(AbortSignal),
-    });
+    expect(svnStatus).toHaveBeenCalledWith(
+      '/repo',
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
 
     let updateResult: Awaited<ReturnType<ReturnType<typeof useSvnActions>['update']>> | undefined;
     await act(async () => {

@@ -3,12 +3,15 @@ import { terminateProcessTree } from '../utils/process-tree';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { StringDecoder } from 'node:string_decoder';
+import { parentPort, workerData } from 'node:worker_threads';
 
 import type { SvnExecutionContext } from '@shared/types';
 import { debug } from '../utils/debug';
 import { toExtendedLengthPath } from '../utils/path-guard';
 import { redactArgs, redactValue } from '../utils/redaction';
 import { SvnCommandError } from '../utils/svn-errors';
+import type { WorkerChildMessage } from '../workers/types';
 import {
   buildSvnSpawnNetworkConfig,
   type SvnSpawnNetworkConfig,
@@ -31,6 +34,8 @@ export function createSvnNetworkSuspendedError(): Error & { code: string } {
 }
 
 export const DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES = 1024 * 1024;
+
+const PROGRESS_MUTATION_COMMANDS = new Set(['checkout', 'commit', 'merge', 'switch', 'update']);
 
 /** Bounded grace period when killing every child during app shutdown. */
 export const SHUTDOWN_TERMINATION_GRACE_MS = 1_500;
@@ -65,8 +70,14 @@ export async function terminateAllSvnProcesses(
 
 function trackSvnProcess(proc: ReturnType<typeof spawn>): void {
   liveSvnProcesses.add(proc);
+  const pid = proc.pid;
+  const report = (running: boolean) => {
+    if (!pid || !workerData?.shellySvnWorkerPool) return;
+    parentPort?.postMessage({ type: 'svn-process', pid, running } satisfies WorkerChildMessage);
+  };
+  report(true);
   const untrack = () => {
-    liveSvnProcesses.delete(proc);
+    if (liveSvnProcesses.delete(proc)) report(false);
   };
   proc.once('close', untrack);
   proc.once('error', untrack);
@@ -99,38 +110,32 @@ export interface RunSvnResult {
   stdoutBase64?: string;
 }
 
-function appendCappedOutput(
-  currentOutput: string,
-  chunk: string,
-  maxBytes: number | undefined
-): { output: string; truncated: boolean } {
-  if (maxBytes === undefined || maxBytes < 0) {
-    return { output: currentOutput + chunk, truncated: false };
-  }
-
-  const currentBytes = Buffer.byteLength(currentOutput, 'utf8');
-  if (currentBytes >= maxBytes) {
-    return { output: currentOutput, truncated: chunk.length > 0 };
-  }
-
-  const remainingBytes = maxBytes - currentBytes;
-  const chunkBytes = Buffer.byteLength(chunk, 'utf8');
-  if (chunkBytes <= remainingBytes) {
-    return { output: currentOutput + chunk, truncated: false };
-  }
-
-  let output = currentOutput;
-  let usedBytes = 0;
-  for (const char of chunk) {
-    const charBytes = Buffer.byteLength(char, 'utf8');
-    if (usedBytes + charBytes > remainingBytes) {
-      break;
-    }
-    output += char;
-    usedBytes += charBytes;
-  }
-
-  return { output, truncated: true };
+function createCappedOutput(maxBytes: number | undefined) {
+  let bytes = 0;
+  return {
+    output: '',
+    truncated: false,
+    append(chunk: string) {
+      if (this.truncated || !chunk) return;
+      if (maxBytes === undefined || maxBytes < 0) {
+        this.output += chunk;
+        return;
+      }
+      const chunkBytes = Buffer.byteLength(chunk);
+      if (bytes + chunkBytes <= maxBytes) {
+        this.output += chunk;
+        bytes += chunkBytes;
+        return;
+      }
+      this.truncated = true;
+      // Keep a contiguous output prefix and never slice a UTF-8 code point.
+      for (const char of chunk) {
+        bytes += Buffer.byteLength(char);
+        if (bytes > maxBytes) break;
+        this.output += char;
+      }
+    },
+  };
 }
 
 async function readOptionalTextFile(path: string): Promise<string | null> {
@@ -435,12 +440,13 @@ export async function runResolvedSvn(
       proc.stdin.end();
     }
 
-    let stdout = '';
+    const stdout = createCappedOutput(options.maxStdoutBytes);
+    const stderr = createCappedOutput(options.maxStderrBytes);
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     const stdoutBuffers: Buffer[] = [];
     let stdoutBufferBytes = 0;
-    let stderr = '';
-    let stdoutTruncated = false;
-    let stderrTruncated = false;
+    let binaryStdoutTruncated = false;
     let timeoutId: NodeJS.Timeout | null = null;
     let settled = false;
 
@@ -500,32 +506,42 @@ export async function runResolvedSvn(
           stdoutBuffers.push(captured);
           stdoutBufferBytes += captured.length;
         }
-        if (remaining < buffer.length) stdoutTruncated = true;
+        if (remaining < buffer.length) binaryStdoutTruncated = true;
       }
-      const chunk = data.toString();
-      const capped = appendCappedOutput(stdout, chunk, options.maxStdoutBytes);
-      stdout = capped.output;
-      stdoutTruncated = stdoutTruncated || capped.truncated;
-      options.onStdout?.(chunk);
+      const chunk = stdoutDecoder.write(buffer);
+      stdout.append(chunk);
+      if (chunk) options.onStdout?.(chunk);
     });
 
     proc.stderr.on('data', (data) => {
-      const chunk = data.toString();
-      const capped = appendCappedOutput(stderr, chunk, options.maxStderrBytes);
-      stderr = capped.output;
-      stderrTruncated = stderrTruncated || capped.truncated;
-      options.onStderr?.(chunk);
+      const chunk = stderrDecoder.write(Buffer.isBuffer(data) ? data : Buffer.from(data));
+      stderr.append(chunk);
+      if (chunk) options.onStderr?.(chunk);
     });
 
-    if (options.context.connectionTimeout && options.context.connectionTimeout > 0) {
+    const timeoutSeconds = options.context.connectionTimeout;
+    if (timeoutSeconds && timeoutSeconds > 0) {
+      // A progressing mutation can legitimately run for longer than the
+      // configured timeout. Keep the deadline for a silent process.
+      const inactivityTimeout =
+        PROGRESS_MUTATION_COMMANDS.has(commandContext.command) && !args.includes('--dry-run');
+      if (inactivityTimeout) {
+        const refreshTimeout = () => {
+          if (!settled) timeoutId?.refresh();
+        };
+        proc.stdout.on('data', refreshTimeout);
+        proc.stderr.on('data', refreshTimeout);
+      }
       timeoutId = setTimeout(() => {
         cancel(
           new SvnCommandError(
-            `SVN operation timed out after ${options.context.connectionTimeout} seconds`,
+            inactivityTimeout
+              ? `SVN operation timed out after ${timeoutSeconds} seconds without output`
+              : `SVN operation timed out after ${timeoutSeconds} seconds`,
             commandContext
           )
         );
-      }, options.context.connectionTimeout * 1000);
+      }, timeoutSeconds * 1000);
     }
 
     proc.on('close', (code) => {
@@ -533,14 +549,20 @@ export async function runResolvedSvn(
       settled = true;
       cleanup();
       debug.log(`[SVN] Exit code: ${code}`);
+      const stdoutTail = stdoutDecoder.end();
+      const stderrTail = stderrDecoder.end();
+      stdout.append(stdoutTail);
+      stderr.append(stderrTail);
+      if (stdoutTail) options.onStdout?.(stdoutTail);
+      if (stderrTail) options.onStderr?.(stderrTail);
 
       if (code === 0) {
         resolve({
-          stdout,
-          stderr,
+          stdout: stdout.output,
+          stderr: stderr.output,
           code,
-          stdoutTruncated,
-          stderrTruncated,
+          stdoutTruncated: stdout.truncated || binaryStdoutTruncated,
+          stderrTruncated: stderr.truncated,
           ...(options.binaryStdout
             ? { stdoutBase64: Buffer.concat(stdoutBuffers).toString('base64') }
             : {}),
@@ -548,7 +570,7 @@ export async function runResolvedSvn(
       } else {
         reject(
           new SvnCommandError(
-            (redactValue(stderr) as string) || `SVN exited with code ${code}`,
+            (redactValue(stderr.output) as string) || `SVN exited with code ${code}`,
             commandContext
           )
         );

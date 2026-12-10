@@ -36,11 +36,13 @@ describe('RevisionDiffDialog (#72)', () => {
   afterEach(cleanup);
 
   it('runs the revision-vs-predecessor diff on open and shows the summary', async () => {
-    render(
-      <RevisionDiffDialog isOpen onClose={vi.fn()} path="/wc/repo" revision={121} />
-    );
+    render(<RevisionDiffDialog isOpen onClose={vi.fn()} path="/wc/repo" revision={121} />);
 
-    expect(window.api.svn.diff).toHaveBeenCalledWith('/wc/repo', '121');
+    expect(window.api.svn.diff).toHaveBeenCalledWith(
+      '/wc/repo',
+      '121',
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
 
     await waitFor(() => {
       expect(screen.getAllByText(/1 file changed/).length).toBeGreaterThan(0);

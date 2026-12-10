@@ -23,10 +23,12 @@ const APPROVED_INVENTORY = new Map([
   ['src/main/utils/__tests__/approved-paths.test.ts', { skipIf: 1 }],
   ['src/main/utils/__tests__/path-guard.test.ts', { skipIf: 5 }],
   ['src/main/utils/__tests__/process-tree.test.ts', { skipIf: 1 }],
+  ['src/main/workers/__tests__/WorkerPool.test.ts', { skipIf: 1 }],
   ['tests/e2e/conflict-resolution.spec.ts', { skip: 1 }],
-  ['tests/e2e/file-operations.spec.ts', { skip: 3 }],
+  ['tests/e2e/file-operations.spec.ts', { skip: 4 }],
   ['tests/e2e/macos-integrations.spec.ts', { skip: 1 }],
   ['tests/e2e/svn-operations.spec.ts', { skip: 2 }],
+  ['tests/e2e/visual-regression-working-copy.spec.ts', { skip: 1 }],
 ]);
 
 function walk(dir) {

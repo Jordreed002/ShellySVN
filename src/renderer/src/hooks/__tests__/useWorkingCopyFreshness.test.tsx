@@ -241,12 +241,12 @@ describe('useOutOfDateCommitGate', () => {
     await waitFor(() => expect(harness.runCommit).toHaveBeenCalledOnce());
   });
 
-  it('passes an abort signal so the check is cancellable, and cancel holds the commit', async () => {
+  it('subscribes the check to cancellation and holds the commit', async () => {
     let release: ((value: SvnStatusResult) => void) | undefined;
     window.api.svn.statusRemote = vi.fn().mockImplementation(
-      (_path: string, options?: { signal?: AbortSignal }) =>
+      (_path: string, options?: { subscribeAbort?: (abort: () => void) => () => void }) =>
         new Promise<SvnStatusResult>((resolve) => {
-          options?.signal?.addEventListener('abort', () => {
+          options?.subscribeAbort?.(() => {
             resolve(makeRemoteStatus([]));
           });
           release = resolve;

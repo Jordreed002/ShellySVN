@@ -138,14 +138,29 @@ describe('working-copy URL mapping', () => {
     });
 
     await expect(getWorkingCopyContext('/wc/link.txt')).resolves.toBeNull();
-    expect(mockState.runSvnText).toHaveBeenCalledWith([
-      'info',
-      '--xml',
-      '--',
-      host('/elsewhere/file.txt'),
-    ]);
+    expect(mockState.runSvnText).toHaveBeenCalledWith(
+      ['info', '--xml', '--', host('/elsewhere/file.txt')],
+      undefined
+    );
     expect(mockState.realpath).toHaveBeenCalledWith(host('/wc'));
     expect(mockState.existsSync).not.toHaveBeenCalled();
+  });
+
+  it('stops ancestor probing when the directory metadata deadline aborts the command', async () => {
+    const controller = new AbortController();
+    const failure = new Error('Directory metadata timed out');
+    mockState.runSvnText.mockImplementationOnce(async () => {
+      controller.abort(failure);
+      throw failure;
+    });
+
+    await expect(
+      getWorkingCopyContext('/wc/nested/folder', controller.signal)
+    ).rejects.toThrow(failure);
+    expect(mockState.runSvnText).toHaveBeenCalledExactlyOnceWith(
+      ['info', '--xml', '--', host('/wc/nested/folder')],
+      { signal: controller.signal }
+    );
   });
 
   it('anchors a sparse target at the nearest switched versioned ancestor', async () => {
@@ -502,17 +517,30 @@ describe('svn-working-copy remove', () => {
     mockState.sslReady.mockResolvedValue(undefined);
     mockState.sslFindForUrl.mockReturnValue(null);
     mockState.existsSync.mockReturnValue(false);
-    mockState.getWorkerSvnStatus.mockImplementation(async (path: string) => ({
-      path,
-      entries: [{ path, status: path.includes('unversioned') ? '?' : 'M' }],
-      revision: 0,
-    }));
+    mockState.runSvn.mockImplementation(async (args: string[]) => {
+      const targets = args.slice(args.indexOf('--') + 1).map((path) => {
+        const svnPath = path.replaceAll('\\', '/');
+        const item = path.includes('unversioned') ? 'unversioned' : 'modified';
+        return `<target path="${svnPath}"><entry path="${svnPath}"><wc-status item="${item}"/></entry></target>`;
+      });
+      return { stdout: `<status>${targets.join('')}</status>`, stderr: '', stdoutTruncated: false };
+    });
     mockState.runSvnText.mockResolvedValue('');
   });
 
   it('moves unversioned paths to OS trash and schedules SVN-managed paths', async () => {
     await remove(['C:\\wc\\tracked.txt', 'C:\\wc\\unversioned.txt']);
 
+    expect(mockState.runSvn).toHaveBeenCalledExactlyOnceWith([
+      'status',
+      '--xml',
+      '--no-ignore',
+      '--depth',
+      'empty',
+      '--',
+      'C:\\wc\\tracked.txt',
+      'C:\\wc\\unversioned.txt',
+    ]);
     expect(mockState.trashItem).toHaveBeenCalledWith('C:\\wc\\unversioned.txt');
     expect(mockState.runSvnText).toHaveBeenCalledWith([
       'delete',
@@ -530,15 +558,31 @@ describe('svn-working-copy remove', () => {
   });
 
   it('does not delete anything when status cannot be determined safely', async () => {
-    mockState.getWorkerSvnStatus.mockResolvedValue({
-      path: 'C:\\wc\\unknown.txt',
-      entries: [],
-      revision: 0,
-      error: 'svn: E155007: not a working copy',
+    mockState.runSvn.mockResolvedValueOnce({
+      stdout: '<status></status>',
+      stderr: 'svn: warning: W155007: not a working copy',
+      stdoutTruncated: false,
     });
     await expect(remove(['C:\\wc\\unknown.txt'])).rejects.toThrow(/cannot safely delete/i);
     expect(mockState.trashItem).not.toHaveBeenCalled();
     expect(mockState.runSvnText).not.toHaveBeenCalledWith(expect.arrayContaining(['delete']));
+  });
+
+  it('finishes every status batch before trashing any selected path', async () => {
+    const paths = Array.from({ length: 129 }, (_, index) => `C:\\wc\\unversioned-${index}`);
+    mockState.runSvn
+      .mockResolvedValueOnce({
+        stdout: `<status><target path="C:/wc/unversioned-0">
+          <entry path="C:/wc/unversioned-0"><wc-status item="unversioned"/></entry>
+        </target></status>`,
+        stderr: '',
+        stdoutTruncated: false,
+      })
+      .mockRejectedValueOnce(new Error('Status failed'));
+
+    await expect(remove(paths)).rejects.toThrow('Status failed');
+    expect(mockState.runSvn).toHaveBeenCalledTimes(2);
+    expect(mockState.trashItem).not.toHaveBeenCalled();
   });
 });
 
@@ -805,6 +849,40 @@ describe('svn-working-copy update progress', () => {
       ready: vi.fn().mockResolvedValue(undefined),
       findForUrl: vi.fn(() => null),
     } as never);
+  });
+
+  it('uses one info probe for validation, trust and credentials', async () => {
+    const url = 'https://svn.example.com/repo/trunk';
+    const findForUrl = vi.fn().mockReturnValue({ username: 'test-user', password: 'test-value' });
+    vi.mocked(getAuthCache).mockReturnValue({ findForUrl } as never);
+    mockState.sslFindForUrl.mockReturnValue({ failures: 'unknown-ca' });
+    mockState.runSvnText.mockResolvedValue(`<info><entry><url>${url}</url></entry></info>`);
+    mockState.runSvn.mockResolvedValue({
+      stdout: 'Updated to revision 8.\n',
+      stderr: '',
+      code: 0,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+
+    await expect(
+      updateWithProgress({ sender: { send: vi.fn() } } as never, 'one-info-probe', '/wc')
+    ).resolves.toMatchObject({ success: true, revision: 8 });
+    expect(mockState.runSvnText).toHaveBeenCalledExactlyOnceWith(
+      ['info', '--xml', '--', '/wc'],
+      { cwd: '/wc', signal: expect.any(AbortSignal) }
+    );
+    expect(findForUrl).toHaveBeenCalledWith(url);
+    expect(mockState.sslFindForUrl).toHaveBeenCalledWith(url);
+    expect(mockState.runSvn).toHaveBeenCalledWith(
+      ['update', '--', '/wc'],
+      expect.objectContaining({
+        trustSslFailures: true,
+        trustedSslFailures: 'unknown-ca',
+        credentials: { username: 'test-user', password: 'test-value' },
+      })
+    );
+    mockState.sslFindForUrl.mockReturnValue(null);
   });
 
   it('emits update progress and completion events', async () => {

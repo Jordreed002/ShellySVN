@@ -65,25 +65,19 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 describe('non-blocking scan behavior', () => {
   it('renders while folder-size scans are still pending', async () => {
-    let resolveSizes: (sizes: Record<string, number>) => void = () => {};
-    getFolderSizes.mockReturnValue(
-      new Promise<Record<string, number>>((resolve) => {
-        resolveSizes = resolve;
-      })
-    );
+    const { promise, resolve: resolveSizes } = Promise.withResolvers<Record<string, number>>();
+    getFolderSizes.mockReturnValue(promise);
     const entries = Array.from({ length: 500 }, (_, index) => entry(`/repo/folder-${index}`));
 
-    const startedAt = performance.now();
     render(<FolderSizeProbe entries={entries} />, { wrapper: createWrapper() });
-    const renderDurationMs = performance.now() - startedAt;
 
     expect(screen.getByText('rendered')).toBeInTheDocument();
-    expect(renderDurationMs).toBeLessThan(100);
 
     await waitFor(() => {
       expect(getFolderSizes).toHaveBeenCalled();

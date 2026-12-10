@@ -54,7 +54,6 @@ export function LogViewer({ isOpen, path, onClose, onSelectRevision }: LogViewer
   const [currentPage, setCurrentPage] = useState(1);
   const [showMergeHistory, setShowMergeHistory] = useState(false);
   const [stopOnCopy, setStopOnCopy] = useState(false);
-  const [strictNodeHistory, setStrictNodeHistory] = useState(false);
   const [includeAllRevisionProperties, setIncludeAllRevisionProperties] = useState(false);
   const [releaseNotes, setReleaseNotes] = useState<AiReleaseNotesResult | null>(null);
   const [releaseNotesError, setReleaseNotesError] = useState<string | null>(null);
@@ -87,11 +86,10 @@ export function LogViewer({ isOpen, path, onClose, onSelectRevision }: LogViewer
   const logRequestOptions = useMemo(
     () => ({
       stopOnCopy,
-      strictNodeHistory,
       includeAllRevisionProperties,
       revisionProperties: includeAllRevisionProperties ? [] : revisionProperties,
     }),
-    [includeAllRevisionProperties, revisionProperties, stopOnCopy, strictNodeHistory]
+    [includeAllRevisionProperties, revisionProperties, stopOnCopy]
   );
   const { cachedLog, cacheInfo, hasCachedData, isRefreshing, refreshLog, clearCache } =
     useCachedLog(isOpen ? path : null, limit, showMergeHistory, logRequestOptions);
@@ -363,11 +361,7 @@ export function LogViewer({ isOpen, path, onClose, onSelectRevision }: LogViewer
 
   const pathName = path.split(/[/\\]/).pop() || path;
   const nonDefaultOptions =
-    showMergeHistory ||
-    stopOnCopy ||
-    strictNodeHistory ||
-    includeAllRevisionProperties ||
-    limit !== DEFAULT_LIMIT;
+    showMergeHistory || stopOnCopy || includeAllRevisionProperties || limit !== DEFAULT_LIMIT;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -482,12 +476,6 @@ export function LogViewer({ isOpen, path, onClose, onSelectRevision }: LogViewer
                       onChange={setStopOnCopy}
                       label="Stop on copy"
                       hint="--stop-on-copy"
-                    />
-                    <CheckRow
-                      checked={strictNodeHistory}
-                      onChange={setStrictNodeHistory}
-                      label="Strict node history"
-                      hint="--strict-node-history"
                     />
                     <CheckRow
                       checked={includeAllRevisionProperties}

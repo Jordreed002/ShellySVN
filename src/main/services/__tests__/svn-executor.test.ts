@@ -120,7 +120,14 @@ vi.mock('../../utils/process-tree', () => ({
   terminateProcessTree: mockState.terminateProcessTree,
 }));
 
-import { runSvn, runSvnMuccText, runSvnText } from '../svn-executor';
+import {
+  beginSvnNetworkSuspend,
+  endSvnNetworkSuspend,
+  runSvn,
+  runSvnMuccText,
+  runSvnText,
+  waitForSvnNetworkGate,
+} from '../svn-executor';
 import { buildSvnSshCommand } from '../svn-runner';
 import {
   resetWcOperationContextForTests,
@@ -168,6 +175,18 @@ async function startSvnMucc(args: string[], options = {}) {
 }
 
 describe('svn-executor', () => {
+  it('cancels a wait for the network gate without waiting for resume', async () => {
+    beginSvnNetworkSuspend();
+    try {
+      const controller = new AbortController();
+      const waiting = waitForSvnNetworkGate(controller.signal);
+      controller.abort();
+      await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockState.spawn).not.toHaveBeenCalled();
+    } finally {
+      endSvnNetworkSuspend();
+    }
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
@@ -662,6 +681,20 @@ describe('svn-executor', () => {
 
     await assertion;
     expect(mockState.terminateProcessTree).toHaveBeenCalledWith(proc);
+  });
+
+  it('allows a progressing mutation to outlast the configured timeout', async () => {
+    vi.useFakeTimers();
+    mockState.getSvnExecutionContext.mockReturnValue({ connectionTimeout: 2 });
+    const { proc, promise } = await startSvn(['checkout']);
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    proc.stdout.emit('data', Buffer.from('A    file.txt\n'));
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(mockState.terminateProcessTree).not.toHaveBeenCalled();
+    proc.emit('close', 0);
+    await expect(promise).resolves.toContain('file.txt');
   });
 
   it('caps stored stdout while still streaming full chunks to callbacks', async () => {

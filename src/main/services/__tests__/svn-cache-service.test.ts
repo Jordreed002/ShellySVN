@@ -54,6 +54,39 @@ describe('SvnCacheService', () => {
     });
   });
 
+  it('updates cache hit recency in memory without rewriting the cache file', async () => {
+    await service.set('status', 'one', '/repo/one', { modified: true }, { ttlMs: 60_000 });
+    const before = await readFile(configuration.filePath, 'utf8');
+    now += 1_000;
+
+    await expect(service.get('status', 'one')).resolves.toMatchObject({ lastAccessedAt: now });
+    expect(await readFile(configuration.filePath, 'utf8')).toBe(before);
+  });
+
+  it('includes UTF-8 bytes and the size field itself in the entry size', async () => {
+    await service.set('status', 'unicode', '/repo', 'résumé 🌿'.repeat(70), { ttlMs: 60_000 });
+    const entry = await service.get('status', 'unicode');
+    expect(entry?.sizeBytes).toBe(Buffer.byteLength(JSON.stringify(entry), 'utf8'));
+  });
+
+  it('rejects older writes after a large batched invalidation evicts a path tombstone', async () => {
+    const paths = Array.from({ length: 501 }, (_, index) => `/repo/selected/${index}`);
+    await service.set('status', 'selected', paths[0], true, { ttlMs: 60_000 });
+    await service.set('status', 'unrelated', '/other', true, { ttlMs: 60_000 });
+    now += 1_000;
+
+    await service.clearPaths(paths);
+
+    await expect(service.get('status', 'selected')).resolves.toBeNull();
+    await expect(service.get('status', 'unrelated')).resolves.toMatchObject({ data: true });
+    await expect(
+      service.set('status', 'selected', paths[0], true, {
+        ttlMs: 60_000,
+        operationStartedAt: now - 1,
+      })
+    ).resolves.toMatchObject({ stale: true });
+  });
+
   it('serializes concurrent writes without losing either entry', async () => {
     await Promise.all([
       service.set('info', 'first', '/repo/first', { revision: 1 }, { ttlMs: 60_000 }),

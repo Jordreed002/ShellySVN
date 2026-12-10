@@ -200,7 +200,7 @@ describe('useWorkingCopyForPath', () => {
     await waitFor(() => expect(status).toHaveBeenCalled());
     expect(status).toHaveBeenCalledWith(
       WC_PATH,
-      expect.objectContaining({ signal: expect.anything() })
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
     );
     expect(typeof result.current.cancelStatus).toBe('function');
   });
@@ -272,7 +272,7 @@ describe('useWorkingCopyForPath', () => {
       4821,
       4801,
       false,
-      expect.objectContaining({ signal: expect.anything() })
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
     );
   });
 

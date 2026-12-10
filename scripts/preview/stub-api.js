@@ -414,7 +414,6 @@
     'fs.getDirectoryMetadata': async (target) => ({
       parentPath: String(target).replace(/\/[^/]+$/, '') || '/',
       isVersioned: String(target).startsWith(WC_LOCAL) || String(target).startsWith(WC_LOCAL_2),
-      statusData: fsStatus(target),
       svnInfo: info(target),
       workingCopyUpgradeStatus: null,
       workingCopyContext: {

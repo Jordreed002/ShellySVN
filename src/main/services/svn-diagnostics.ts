@@ -347,6 +347,7 @@ export async function rejectServerCertificate(
 export async function getDiagnostics(
   workingCopyPath: string
 ): Promise<RepoDiagnosticsWithNetworkSecurity> {
+  const signal = AbortSignal.timeout(40_000);
   const authCache = getAuthCache();
   const settingsManager = getSettingsManager();
   await settingsManager.ready();
@@ -394,20 +395,22 @@ export async function getDiagnostics(
     },
   };
 
-  try {
-    result.svnVersion = (await runSvnText(['--version', '--quiet'])).trim() || null;
-    result.svnVersionSupported = isSvnVersionSupported(result.svnVersion);
-    if (result.svnVersionSupported === false) {
-      result.svnVersionWarning = `SVN ${MINIMUM_SVN_VERSION}.x or newer is required for advanced workflows.`;
-    }
-  } catch (error) {
-    result.svnVersionError = error instanceof Error ? error.message : String(error);
-    debug.error('[diagnostics] Failed to get SVN version:', result.svnVersionError);
-  }
+  const versionProbe = runSvnText(['--version', '--quiet'], { signal })
+    .then((version) => {
+      result.svnVersion = version.trim() || null;
+      result.svnVersionSupported = isSvnVersionSupported(result.svnVersion);
+      if (result.svnVersionSupported === false) {
+        result.svnVersionWarning = `SVN ${MINIMUM_SVN_VERSION}.x or newer is required for advanced workflows.`;
+      }
+    })
+    .catch((error: unknown) => {
+      result.svnVersionError = error instanceof Error ? error.message : String(error);
+      debug.error('[diagnostics] Failed to get SVN version:', result.svnVersionError);
+    });
 
   let sslFailureRaw: string | undefined;
   try {
-    const infoOutput = await runSvnText(['info', '--xml'], { cwd: workingCopyPath });
+    const infoOutput = await runSvnText(['info', '--xml'], { cwd: workingCopyPath, signal });
     const info = parseSvnInfoXml(infoOutput);
 
     result.isValidWorkingCopy = true;
@@ -427,6 +430,7 @@ export async function getDiagnostics(
       try {
         await runSvnText(withSvnTargets(['list', '--xml'], [result.repositoryRoot]), {
           ...(await getNetworkOptionsForUrl(result.repositoryRoot)),
+          signal,
         });
         result.connectionStatus = 'ok';
       } catch (connError) {
@@ -493,6 +497,9 @@ export async function getDiagnostics(
         ? 'Not a valid SVN working copy'
         : errorMsg;
   }
+
+  await versionProbe;
+  if (signal.aborted) throw new Error('SVN operation timed out during repository diagnostics.');
 
   result.networkSecurity = await buildNetworkSecurityDiagnostics({
     context: svnContext,

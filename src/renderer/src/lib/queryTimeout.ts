@@ -23,6 +23,7 @@
  */
 
 import { QueryClient, type QueryClientConfig } from '@tanstack/react-query';
+import type { CancellableRequestOptions, SvnCommandErrorDetails } from '@shared/types';
 
 /**
  * The grace period a query keeps its spinner before this becomes an error.
@@ -30,6 +31,10 @@ import { QueryClient, type QueryClientConfig } from '@tanstack/react-query';
  * wedged process is reported within a minute.
  */
 export const DEFAULT_QUERY_TIMEOUT_MS = 45_000;
+
+// Recursive status workers can run for five minutes. Allow time to queue the
+// work and return the result across IPC.
+export const RECURSIVE_STATUS_QUERY_TIMEOUT_MS = 6 * 60_000;
 
 /** Marker set on a wrapped `queryFn` so re-defaulting never double-wraps. */
 const TIMED_QUERY_FN = Symbol('shellysvn:timed-query-fn');
@@ -66,11 +71,16 @@ export function describeQuerySource(queryKey: readonly unknown[]): string {
 export function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number = DEFAULT_QUERY_TIMEOUT_MS,
-  source = 'request'
+  source = 'request',
+  onTimeout?: (error: QueryTimeoutError) => void
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new QueryTimeoutError(source, timeoutMs)), timeoutMs);
+    timer = setTimeout(() => {
+      const error = new QueryTimeoutError(source, timeoutMs);
+      reject(error);
+      onTimeout?.(error);
+    }, timeoutMs);
   });
 
   return Promise.race([promise, timeout]).finally(() => {
@@ -80,11 +90,14 @@ export function withTimeout<T>(
 
 /** Wrap a bare async call (an imperative IPC fetch, not a `queryFn`). */
 export function withIpcTimeout<T>(
-  operation: () => Promise<T>,
+  operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number = DEFAULT_QUERY_TIMEOUT_MS,
   source = 'request'
 ): Promise<T> {
-  return withTimeout(operation(), timeoutMs, source);
+  const deadline = new AbortController();
+  return withTimeout(operation(deadline.signal), timeoutMs, source, (error) =>
+    deadline.abort(error)
+  );
 }
 
 /**
@@ -93,7 +106,24 @@ export function withIpcTimeout<T>(
  */
 export function defaultQueryRetry(failureCount: number, error: unknown): boolean {
   if (isQueryTimeoutError(error)) return false;
+  if (error instanceof Error) {
+    const { commandError } = error as Error & { commandError?: SvnCommandErrorDetails };
+    if (commandError?.category === 'timeout' || commandError?.category === 'cancelled')
+      return false;
+    // Electron serializes thrown handler errors as messages.
+    if (/\b(?:SVN operation|Worker job) timed out\b/i.test(error.message)) return false;
+  }
   return failureCount < 1;
+}
+
+export function svnReadCancellation(signal: AbortSignal): CancellableRequestOptions {
+  return {
+    subscribeAbort: (abort) => {
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+      return () => signal.removeEventListener('abort', abort);
+    },
+  };
 }
 
 type TimedQueryFn = ((context: never) => Promise<unknown>) & { [TIMED_QUERY_FN]?: boolean };
@@ -134,12 +164,27 @@ export function patchQueryTimeout(client: QueryClient): QueryClient {
       typeof meta?.timeoutMs === 'number' ? meta.timeoutMs : DEFAULT_QUERY_TIMEOUT_MS;
 
     const wrapped = Object.assign(
-      (context: never) =>
-        withTimeout(
-          queryFn(context),
+      (context: never) => {
+        const deadline = new AbortController();
+        let signal: AbortSignal | undefined;
+        // React Query tracks whether a query consumes its signal. Only read it
+        // when the original query function does so.
+        const cancellableContext = new Proxy(context as { signal: AbortSignal }, {
+          get(target, property, receiver) {
+            if (property === 'signal') {
+              signal ??= AbortSignal.any([target.signal, deadline.signal]);
+              return signal;
+            }
+            return Reflect.get(target, property, receiver);
+          },
+        });
+        return withTimeout(
+          queryFn(cancellableContext as never),
           timeoutMs,
-          describeQuerySource((context as { queryKey?: readonly unknown[] })?.queryKey ?? [])
-        ),
+          describeQuerySource((context as { queryKey?: readonly unknown[] }).queryKey ?? []),
+          (error) => deadline.abort(error)
+        );
+      },
       { [TIMED_QUERY_FN]: true }
     ) as TimedQueryFn;
 

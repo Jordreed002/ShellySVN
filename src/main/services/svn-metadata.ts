@@ -28,7 +28,7 @@ import {
 import { debug } from '../utils/debug';
 import { getSvnReadError } from '../utils/svn-errors';
 import { requireSvnRevision, SvnRevisionError } from '../utils/svn-revision';
-import { validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import { runWithSvnTargets, validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
 import { joinRepoUrl, normalizeRepoUrl } from '../utils/svn-url';
 import { runSvnMuccText, runSvnText } from './svn-executor';
 import { isNativeShelvingSupported } from './svn-capabilities';
@@ -249,13 +249,13 @@ export async function changelistAdd(
 ): Promise<SvnMutationResult> {
   assertSafeName(changelist, 'Changelist name');
   validateSvnTargets(paths, 'Changelist target');
-  await runSvnText(withSvnTargets(['changelist', changelist], paths));
+  await runWithSvnTargets(['changelist', changelist], paths, runSvnText);
   return { success: true };
 }
 
 export async function changelistRemove(paths: string[]): Promise<SvnMutationResult> {
   validateSvnTargets(paths, 'Changelist target');
-  await runSvnText(withSvnTargets(['changelist', '--remove'], paths));
+  await runWithSvnTargets(['changelist', '--remove'], paths, runSvnText);
   return { success: true };
 }
 
@@ -297,7 +297,7 @@ export async function changelistDelete(name: string, path: string): Promise<SvnM
 
     if (filesToRemove.length > 0) {
       validateSvnTargets(filesToRemove, 'Changelist target');
-      await runSvnText(withSvnTargets(['changelist', '--remove'], filesToRemove));
+      await runWithSvnTargets(['changelist', '--remove'], filesToRemove, runSvnText);
     }
 
     return { success: true };

@@ -4,6 +4,7 @@ import { useRef, memo, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { History, GitCommit, User, Clock, FileDiff, GitCompare, FolderOpen } from 'lucide-react';
 import type { SvnLogEntry, SvnLogPath } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { readCachedLog } from '../utils/cachedSvnRead';
 import { buildLogCacheScope } from '../hooks/useLogCache';
 import { svnLog } from '../lib/queryKeys';
@@ -165,7 +166,7 @@ export function CommitHistory({
     queryKey: svnLog(path),
     queryFn: async ({ signal }) =>
       readCachedLog(path, `${path}::${buildLogCacheScope(100, false, {})}`, () =>
-        window.api.svn.log(path, 100, undefined, undefined, false, { signal })
+        window.api.svn.log(path, 100, undefined, undefined, false, svnReadCancellation(signal))
       ),
     enabled: !!path && path !== '/',
     refetchOnMount: 'always',

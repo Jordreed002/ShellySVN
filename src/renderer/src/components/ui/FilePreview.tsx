@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { SvnDiffResult } from '@shared/types';
 import { detectLanguage } from '../../utils/detectLanguage';
-import { withIpcTimeout } from '../../lib/queryTimeout';
+import { svnReadCancellation, withIpcTimeout } from '../../lib/queryTimeout';
 import {
   applyDiffOptions,
   DEFAULT_DIFF_DISPLAY_OPTIONS,
@@ -266,7 +266,7 @@ export const FilePreview = memo(function FilePreview({
     setDiffError(null);
     try {
       const result = await withIpcTimeout(
-        () => window.api.svn.diff(activeFilePath),
+        (signal) => window.api.svn.diff(activeFilePath, undefined, svnReadCancellation(signal)),
         undefined,
         'svn:diff'
       );

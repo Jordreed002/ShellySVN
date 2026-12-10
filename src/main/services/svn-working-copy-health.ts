@@ -8,311 +8,67 @@ import type {
   PartialMutationEvidence,
   PartialMutationEvidenceKind,
   StaleWorkingCopyLockInfo,
-  SvnStatusEntry,
-  WorkingCopyHealthIssue,
   WorkingCopyHealthReport,
-  WorkingCopyHealthSeverity,
 } from '@shared/types';
-import { lstat, readdir, rm } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { lstat, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { assertPathApprovedForIpcAsync } from '../utils/approved-paths';
-import { parseSvnStatusXml } from '@shared/svn-parsers';
 import { createSvnXmlParser } from '../utils/svn-xml';
 import { withSvnTargets } from '../utils/svn-targets';
+import { containedWorkingCopyPath } from '../utils/working-copy-path';
+import { getSharedWorkerPool } from '../workers/WorkerPool';
+import { resolveSvnExecution, runSvnText } from './svn-executor';
 import { runSerializedWorkingCopyMutation } from './svn-mutation-queue';
-import { runSvnText } from './svn-executor';
+import { resolveWcContextForOperation } from './wc-operation-context';
 
 // Hardened factory (input size/depth guards, entity expansion disabled);
 // options preserve the previous raw XMLParser configuration.
 const xmlParser = createSvnXmlParser({
   parseAttributeValue: true,
 });
-const LARGE_LOCAL_FILE_BYTES = 50 * 1024 * 1024;
-const MAX_LOCAL_FILES_TO_STAT = 500;
-const MAX_DIRECTORIES_TO_SCAN = 5_000;
-/**
- * `svn status --xml` on an enterprise-scale working copy (hundreds of
- * thousands of nodes, ignores included) reaches ~16 MB of XML; cap the scan
- * comfortably above that. Truncation is tolerated downstream: the status
- * parse reports `parseError` as a structured failure, and revision
- * extraction falls back to scanning attributes out of the truncated text.
- */
-const HEALTH_SCAN_MAX_STDOUT_BYTES = 32 * 1024 * 1024;
+const WORKING_COPY_HEALTH_TIMEOUT_MS = 5 * 60_000;
 
-function infoRevisions(xml: string): number[] {
+const activeHealthScans = new Map<string, AbortController>();
+
+export function cancelWorkingCopyHealthScan(jobId: string): boolean {
+  const controller = activeHealthScans.get(jobId);
+  if (!controller) return false;
+  controller.abort();
+  return true;
+}
+
+export async function scanWorkingCopyHealth(
+  path: string,
+  jobId = `svn-health:${randomUUID()}`
+): Promise<WorkingCopyHealthReport> {
+  if (activeHealthScans.has(jobId)) throw new Error('Working-copy health scan is already running.');
+  const controller = new AbortController();
+  const deadline = AbortSignal.timeout(WORKING_COPY_HEALTH_TIMEOUT_MS);
+  const signal = AbortSignal.any([controller.signal, deadline]);
+  activeHealthScans.set(jobId, controller);
+  const cancelWorker = () => getSharedWorkerPool().cancel(jobId);
   try {
-    const parsed = xmlParser.parse(xml) as {
-      info?: {
-        entry?: Array<{ '@_revision'?: number | string }> | { '@_revision'?: number | string };
-      };
-    };
-    const raw = parsed.info?.entry;
-    const entries = raw ? (Array.isArray(raw) ? raw : [raw]) : [];
-    return entries
-      .map((entry) => Number(entry['@_revision']))
-      .filter((revision) => Number.isInteger(revision) && revision >= 0);
-  } catch {
-    // `svn info --depth infinity` output is capped and working copies large
-    // enough to hit that cap produce truncated XML that no parser accepts.
-    // The revision attributes are svn-generated and uniform, so scanning them
-    // out of the truncated text still yields a usable min/max sample — and,
-    // importantly, a failed health scan must not take the handler down.
-    const revisions: number[] = [];
-    const pattern = /\brevision="(\d+)"/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(xml)) !== null) {
-      revisions.push(Number(match[1]));
+    const dirPath = await assertPathApprovedForIpcAsync(path, 'Working-copy health scan');
+    signal.throwIfAborted();
+    const { context: operationContext } = await resolveWcContextForOperation([], dirPath);
+    const { svnCommand, context } = await resolveSvnExecution({ operationContext });
+    signal.throwIfAborted();
+    signal.addEventListener('abort', cancelWorker, { once: true });
+    return await getSharedWorkerPool().run(
+      'svn:workingCopyHealth',
+      { dirPath, svnCommand, context },
+      { id: jobId, priority: 'interactive' }
+    );
+  } catch (error) {
+    if (deadline.aborted) {
+      throw new Error('Working-copy health scan timed out after 5 minutes.', { cause: error });
     }
-    return revisions;
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', cancelWorker);
+    activeHealthScans.delete(jobId);
   }
-}
-
-function issue(
-  kind: WorkingCopyHealthIssue['kind'],
-  severity: WorkingCopyHealthSeverity,
-  title: string,
-  detail: string,
-  paths: string[]
-): WorkingCopyHealthIssue {
-  return { id: kind, kind, severity, title, detail, paths };
-}
-
-function deriveWorkingCopyHealth(
-  workingCopyPath: string,
-  entries: SvnStatusEntry[],
-  revisions: number[],
-  largeLocalFiles: Array<{ path: string; ignored: boolean }> = [],
-  nestedWorkingCopies: string[] = []
-): WorkingCopyHealthReport {
-  const pathsFor = (predicate: (entry: SvnStatusEntry) => boolean) =>
-    entries.filter(predicate).map((entry) => entry.path);
-  const conflicts = pathsFor((entry) => entry.status === 'C');
-  const missing = pathsFor((entry) => entry.status === '!');
-  const obstructed = pathsFor((entry) => entry.status === '~');
-  const switched = pathsFor((entry) => entry.switched === true);
-  const externals = pathsFor((entry) => entry.status === 'X');
-  const localLocks = pathsFor((entry) => entry.lock !== undefined);
-  const unversioned = pathsFor((entry) => entry.status === '?');
-  const ignored = pathsFor((entry) => entry.status === 'I');
-  const uniqueRevisions = new Set(revisions);
-  const issues: WorkingCopyHealthIssue[] = [];
-
-  if (conflicts.length)
-    issues.push(
-      issue(
-        'conflict',
-        'danger',
-        'Unresolved conflicts',
-        `${conflicts.length} path${conflicts.length === 1 ? '' : 's'} must be resolved.`,
-        conflicts
-      )
-    );
-  if (missing.length)
-    issues.push(
-      issue(
-        'missing',
-        'warning',
-        'Missing versioned paths',
-        `${missing.length} versioned path${missing.length === 1 ? ' is' : 's are'} absent locally.`,
-        missing
-      )
-    );
-  if (obstructed.length)
-    issues.push(
-      issue(
-        'obstructed',
-        'danger',
-        'Obstructed working-copy paths',
-        'Filesystem nodes do not match the repository node kind.',
-        obstructed
-      )
-    );
-  if (switched.length)
-    issues.push(
-      issue(
-        'switched',
-        'warning',
-        'Switched paths',
-        `${switched.length} path${switched.length === 1 ? ' points' : 's point'} at a different repository URL.`,
-        switched
-      )
-    );
-  if (externals.length)
-    issues.push(
-      issue(
-        'external',
-        'info',
-        'SVN externals present',
-        `${externals.length} external working cop${externals.length === 1 ? 'y is' : 'ies are'} managed separately.`,
-        externals
-      )
-    );
-  if (uniqueRevisions.size > 1)
-    issues.push(
-      issue(
-        'mixed-revisions',
-        'warning',
-        'Mixed working-copy revisions',
-        `Nodes span r${Math.min(...uniqueRevisions)}–r${Math.max(...uniqueRevisions)}.`,
-        []
-      )
-    );
-  if (localLocks.length)
-    issues.push(
-      issue(
-        'local-lock',
-        'info',
-        'Locally locked paths',
-        `${localLocks.length} path${localLocks.length === 1 ? ' has' : 's have'} working-copy lock metadata.`,
-        localLocks
-      )
-    );
-  const largeUnversioned = largeLocalFiles.filter((file) => !file.ignored).map((file) => file.path);
-  const largeIgnored = largeLocalFiles.filter((file) => file.ignored).map((file) => file.path);
-  if (largeUnversioned.length)
-    issues.push(
-      issue(
-        'large-unversioned',
-        'warning',
-        'Large unversioned files',
-        'Large local files may be accidental build artifacts.',
-        largeUnversioned
-      )
-    );
-  if (largeIgnored.length)
-    issues.push(
-      issue(
-        'large-ignored',
-        'info',
-        'Large ignored files',
-        'Ignored files consume significant working-copy disk space.',
-        largeIgnored
-      )
-    );
-  if (nestedWorkingCopies.length)
-    issues.push(
-      issue(
-        'nested-working-copy',
-        'warning',
-        'Nested working copies',
-        'Nested SVN administrative roots can make parent operations incomplete or surprising.',
-        nestedWorkingCopies
-      )
-    );
-
-  return {
-    workingCopyPath,
-    scannedAt: new Date().toISOString(),
-    minimumRevision: revisions.length ? Math.min(...revisions) : null,
-    maximumRevision: revisions.length ? Math.max(...revisions) : null,
-    counts: {
-      changes: entries.filter((entry) => ![' ', 'I', 'X'].includes(entry.status)).length,
-      conflicts: conflicts.length,
-      switched: switched.length,
-      externals: externals.length,
-      unversioned: unversioned.length,
-      ignored: ignored.length,
-    },
-    issues,
-  };
-}
-
-async function findLargeLocalFiles(
-  root: string,
-  entries: SvnStatusEntry[]
-): Promise<Array<{ path: string; ignored: boolean }>> {
-  const candidates = entries
-    .filter(
-      (entry) =>
-        (entry.status === '?' || entry.status === 'I') && isPathWithinRoot(root, entry.path)
-    )
-    .slice(0, MAX_LOCAL_FILES_TO_STAT);
-  const results = await Promise.all(
-    candidates.map(async (entry) => {
-      try {
-        // lstat deliberately avoids following a local symlink beyond the approved root.
-        const metadata = await lstat(entry.path);
-        return metadata.isFile() && metadata.size >= LARGE_LOCAL_FILE_BYTES
-          ? { path: entry.path, ignored: entry.status === 'I' }
-          : null;
-      } catch {
-        return null;
-      }
-    })
-  );
-  return results.filter((result): result is { path: string; ignored: boolean } => result !== null);
-}
-
-function isPathWithinRoot(root: string, candidate: string): boolean {
-  const child = relative(root, candidate);
-  return (
-    child === '' ||
-    (!child.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      child !== '..' &&
-      !isAbsolute(child))
-  );
-}
-
-async function findNestedWorkingCopies(root: string): Promise<string[]> {
-  const queue = [root];
-  const found: string[] = [];
-  let visited = 0;
-  while (queue.length > 0 && visited < MAX_DIRECTORIES_TO_SCAN) {
-    const directory = queue.shift();
-    if (!directory) break;
-    visited += 1;
-    let children;
-    try {
-      children = await readdir(directory, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    if (
-      directory !== root &&
-      children.some((child) => child.isDirectory() && child.name === '.svn')
-    ) {
-      found.push(directory);
-      continue;
-    }
-    for (const child of children) {
-      if (child.isDirectory() && child.name !== '.svn') queue.push(join(directory, child.name));
-    }
-  }
-  return found.slice(0, 100);
-}
-
-export async function scanWorkingCopyHealth(path: string): Promise<WorkingCopyHealthReport> {
-  const approvedPath = await assertPathApprovedForIpcAsync(path, 'Working-copy health scan');
-  const [statusXml, infoXml, nestedWorkingCopies] = await Promise.all([
-    runSvnText(
-      withSvnTargets(['status', '--xml', '--no-ignore', '--depth', 'infinity'], [approvedPath]),
-      {
-        cwd: approvedPath,
-        maxStdoutBytes: HEALTH_SCAN_MAX_STDOUT_BYTES,
-        maxStderrBytes: 64 * 1024,
-      }
-    ),
-    runSvnText(withSvnTargets(['info', '--xml', '--depth', 'infinity'], [approvedPath]), {
-      cwd: approvedPath,
-      maxStdoutBytes: HEALTH_SCAN_MAX_STDOUT_BYTES,
-      maxStderrBytes: 64 * 1024,
-    }),
-    findNestedWorkingCopies(approvedPath),
-  ]);
-  const status = parseSvnStatusXml(statusXml, approvedPath);
-  if (status.parseError) throw new Error('SVN returned an invalid working-copy status response.');
-  // Treat command output as untrusted: never surface or inspect paths outside the approved root.
-  const containedEntries = status.entries.filter((entry) =>
-    isPathWithinRoot(approvedPath, entry.path)
-  );
-  const largeLocalFiles = await findLargeLocalFiles(approvedPath, containedEntries);
-  return deriveWorkingCopyHealth(
-    approvedPath,
-    containedEntries,
-    infoRevisions(infoXml),
-    largeLocalFiles,
-    nestedWorkingCopies
-  );
 }
 
 /**
@@ -399,13 +155,6 @@ function summarizeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error || 'unknown error');
 }
 
-/** Resolve a status entry path (often relative to the target) and keep it inside the root. */
-function containedEntryPath(root: string, entryPath: string): string | null {
-  if (!entryPath) return null;
-  const resolved = isAbsolute(entryPath) ? entryPath : join(root, entryPath);
-  return isPathWithinRoot(root, resolved) ? resolved : null;
-}
-
 /**
  * Pull the interrupted-mutation markers out of a `svn status --xml` response:
  * `item="missing"` (versioned path never materialized / deleted mid-update)
@@ -446,7 +195,7 @@ function parseInterruptedStatusMarkers(
   const incomplete: string[] = [];
   for (const entry of entries) {
     const item = entry['wc-status']?.['@_item'];
-    const resolved = containedEntryPath(root, entry['@_path'] ?? '');
+    const resolved = containedWorkingCopyPath(root, entry['@_path'] ?? '');
     if (!resolved) continue;
     if (item === 'missing') missing.push(resolved);
     else if (item === 'incomplete') incomplete.push(resolved);

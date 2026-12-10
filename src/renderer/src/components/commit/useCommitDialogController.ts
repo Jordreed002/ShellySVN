@@ -20,6 +20,7 @@ import {
   isValidIssuePattern,
 } from '@renderer/utils/issueTracker';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { DEFAULT_DIFF_DISPLAY_OPTIONS, type DiffDisplayOptions } from '@renderer/lib/diffOptions';
 import {
   aiProviders as aiProvidersKey,
@@ -241,25 +242,32 @@ export function useCommitDialogController({
   const {
     data: statusData,
     isLoading: isLoadingSvnStatus,
+    isFetching: isFetchingSvnStatus,
+    isFetchedAfterMount: hasReadSvnStatus,
     refetch,
   } = useQuery({
     queryKey: svnStatus(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     queryFn: async ({ signal }) =>
-      assertSuccessfulSvnRead(await window.api.svn.status(workingCopyPath, { signal })),
+      assertSuccessfulSvnRead(await window.api.svn.status(workingCopyPath, svnReadCancellation(signal))),
     enabled: isOpen && !!workingCopyPath,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
 
-  const {
-    data: deepStatusData,
-    isLoading: isLoadingDeepStatus,
-    refetch: refetchDeepStatus,
-  } = useQuery({
+  const needsDeepStatus =
+    isOpen &&
+    !!workingCopyPath &&
+    hasReadSvnStatus &&
+    !isFetchingSvnStatus &&
+    !statusData?.entries?.length;
+  const { data: deepStatusData, isLoading: isLoadingDeepStatus } = useQuery({
     queryKey: fsGetDeepStatus(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     queryFn: () => window.api.fs.getDeepStatus(workingCopyPath),
-    enabled: isOpen && !!workingCopyPath,
+    retry: false,
+    enabled: needsDeepStatus,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
@@ -270,6 +278,15 @@ export function useCommitDialogController({
     [deepStatusData, statusData?.entries]
   );
   const isLoadingStatus = isLoadingSvnStatus || (statusEntries.length === 0 && isLoadingDeepStatus);
+
+  const refreshStatus = async () => {
+    try {
+      await window.api.fs.invalidateStatusSnapshot(workingCopyPath);
+      await refetch();
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : 'Failed to refresh status.');
+    }
+  };
 
   useEffect(() => {
     if (statusEntries.length > 0) {
@@ -413,7 +430,7 @@ export function useCommitDialogController({
 
   const { data: diffData } = useQuery({
     queryKey: svnDiff(selectedDiffFile!),
-    queryFn: ({ signal }) => window.api.svn.diff(selectedDiffFile!, undefined, { signal }),
+    queryFn: ({ signal }) => window.api.svn.diff(selectedDiffFile!, undefined, svnReadCancellation(signal)),
     enabled: !!selectedDiffFile,
   });
 
@@ -1052,7 +1069,6 @@ export function useCommitDialogController({
     try {
       await window.api.svn.revert([path]);
       void refetch();
-      void refetchDeepStatus();
     } catch (revertError) {
       console.error('Revert failed:', revertError);
     }
@@ -1233,6 +1249,7 @@ export function useCommitDialogController({
     isLoadingStatus,
     files,
     refetch,
+    refreshStatus,
     aiSuggestions,
     templateRecommendations,
     autocompleteOptions,

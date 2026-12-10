@@ -51,6 +51,7 @@ import type {
   SvnExternalsResult,
   SvnInfoResult,
   SvnListResult,
+  SvnAffectedPathCount,
   SvnLockInfoResult,
   SvnLockListResult,
   SvnLockResult,
@@ -194,6 +195,10 @@ export interface IpcInvokeContract {
   >;
   'svn:cat': IpcCall<[target: string, revision?: string, workerJobId?: string], SvnCatResult>;
   'svn:status': IpcCall<[path: string, workerJobId?: string], import('./types').SvnStatusResult>;
+  'svn:statusSummary': IpcCall<
+    [path: string, workerJobId?: string],
+    import('./types').SvnStatusSummary
+  >;
   'svn:statusRemote': IpcCall<
     [path: string, workerJobId?: string],
     import('./types').SvnStatusResult
@@ -467,6 +472,10 @@ export interface IpcInvokeContract {
     ],
     SvnListResult
   >;
+  'svn:countAffectedPaths': IpcCall<
+    [url: string, revision: string, jobId?: string],
+    SvnAffectedPathCount
+  >;
   'svn:patch:create': IpcCall<
     [paths: string[], outputPath: string],
     { success: boolean; output: string }
@@ -505,7 +514,10 @@ export interface IpcInvokeContract {
   >;
   'svn:detectWcRelinks': IpcCall<[], WcRelinkDetectionResult>;
   'svn:applyWcRelink': IpcCall<[proposal: RelinkProposal], ApplyRelinkResult>;
-  'svn:workingCopyHealth': IpcCall<[workingCopyPath: string], WorkingCopyHealthReport>;
+  'svn:workingCopyHealth': IpcCall<
+    [workingCopyPath: string, workerJobId?: string],
+    WorkingCopyHealthReport
+  >;
   'svn:commandTimeline': IpcCall<[], SvnCommandTimelineEntry[]>;
   'svn:commandTimeline:clear': IpcCall<[], OperationResult>;
   'svn:trustServerCertificate': IpcCall<
@@ -523,6 +535,7 @@ export interface IpcInvokeContract {
   'fs:getParent': IpcCall<[path: string], string | null>;
   'fs:getStatus': IpcCall<[path: string], FsStatusResult>;
   'fs:getDeepStatus': IpcCall<[path: string], FsStatusResult>;
+  'fs:invalidateStatusSnapshot': IpcCall<[path: string], void>;
   'fs:applyStatus': IpcCall<
     [
       files: FileInfo[],

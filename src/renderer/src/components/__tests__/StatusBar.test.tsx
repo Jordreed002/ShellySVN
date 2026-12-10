@@ -13,6 +13,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings, SvnStatusChar } from '@shared/types';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 
 import { StatusBar } from '../ui/StatusBar';
 
@@ -29,18 +30,15 @@ vi.mock('@renderer/hooks/useSettings', () => ({
   useSettings: () => ({ settings }),
 }));
 
-const status = vi.fn();
+const statusSummary = vi.fn();
 const info = vi.fn();
 const diagnostics = vi.fn();
 const getFolderSizes = vi.fn();
 
-/** `svn status` entries, given just the status letters. */
-function statusEntries(...chars: SvnStatusChar[]) {
-  return {
-    path: WC,
-    revision: 4838,
-    entries: chars.map((char, index) => ({ path: `${WC}/file${index}`, status: char })),
-  };
+function summaryFor(...chars: SvnStatusChar[]) {
+  return summarizeSvnStatus(
+    chars.map((status, index) => ({ path: `${WC}/file${index}`, status, isDirectory: false }))
+  );
 }
 
 function renderStatusBar(): QueryClient {
@@ -61,7 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   search = { path: `${WC}/clients/acme-corp` };
   settings = { showStatusBar: true, showFolderSizes: false, recentRepositories: [WC] };
-  status.mockResolvedValue(statusEntries('M', 'M', 'C'));
+  statusSummary.mockResolvedValue(summaryFor('M', 'M', 'C'));
   info.mockResolvedValue({
     path: WC,
     url: 'svn://svn.example.com/atlas/trunk',
@@ -79,7 +77,7 @@ beforeEach(() => {
   // absence must not turn a successful read into an error.
   Object.defineProperty(window, 'api', {
     configurable: true,
-    value: { svn: { status, info, diagnostics }, fs: { getFolderSizes } },
+    value: { svn: { statusSummary, info, diagnostics }, fs: { getFolderSizes } },
   });
 });
 
@@ -93,11 +91,11 @@ describe('StatusBar', () => {
 
     await waitFor(() => expect(stripText()).toContain('atlas'));
     await waitFor(() => expect(stripText()).toContain('r4838'));
+    await waitFor(() => expect(stripText()).toContain('3 changes'));
 
     const text = stripText();
     expect(text).toContain('trunk');
     // `svn status` counts every changed node, and the conflict is named as one.
-    expect(text).toContain('3 changes');
     expect(text).toContain('1 conflict');
     // Where we are, from the route.
     expect(text).toContain('/wc/atlas/clients/acme-corp');
@@ -135,7 +133,7 @@ describe('StatusBar', () => {
     expect(text).not.toMatch(/\d+ working cop/);
     // The repository URL is still the location we are looking at.
     expect(text).toContain('svn://svn.example.com/atlas/trunk');
-    expect(status).not.toHaveBeenCalled();
+    expect(statusSummary).not.toHaveBeenCalled();
   });
 
   it('shows the Subversion version only once the app has actually run svn --version', async () => {
@@ -175,7 +173,7 @@ describe('StatusBar', () => {
       repositoryRoot: 'svn://demo/atlas',
       revision: 4838,
     });
-    status.mockResolvedValue(statusEntries('M'));
+    statusSummary.mockResolvedValue(summaryFor('M'));
 
     renderStatusBar();
 

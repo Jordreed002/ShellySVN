@@ -15,6 +15,8 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import type { SvnStatusChar, SvnStatusEntry, SvnStatusResult } from '@shared/types';
+import { useLocalStatusSnapshot } from '@renderer/hooks/useLocalStatusSnapshot';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
 import { AccessibleDialog } from '../AccessibleDialog';
 import { StatusIcon } from './StatusIcon';
@@ -80,17 +82,28 @@ export function ModificationsView({
   const [includeRemote, setIncludeRemote] = useState(false);
 
   const queryKey = ['svn:modifications', path, includeRemote] as const;
-  const { data, error, isLoading, isFetching, refetch } = useQuery({
+  const {
+    data: liveStatus,
+    error,
+    isLoading,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey,
     queryFn: async ({ signal }): Promise<SvnStatusResult> => {
       const result = includeRemote
-        ? await window.api.svn.statusRemote(path, { signal })
-        : await window.api.svn.status(path, { signal });
+        ? await window.api.svn.statusRemote(path, svnReadCancellation(signal))
+        : await window.api.svn.status(path, svnReadCancellation(signal));
       if (result.entries.length > 0 && result.partial) return result;
       return assertSuccessfulSvnRead(result);
     },
     staleTime: 10_000,
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    retry: false,
   });
+  const snapshot = useLocalStatusSnapshot(path, !includeRemote && !liveStatus)?.data;
+  const isShowingSnapshot = !includeRemote && !liveStatus && Boolean(snapshot);
+  const data = liveStatus ?? (isShowingSnapshot ? snapshot : undefined);
 
   const relevantEntries = useMemo(
     () => data?.entries.filter((entry) => hasLocalChange(entry) || hasRemoteChange(entry)) ?? [],
@@ -180,12 +193,25 @@ export function ModificationsView({
       : []),
   ];
 
+  let footerStatus = data?.remoteChecked
+    ? 'Local and repository status checked'
+    : 'Local status only';
+  if (error && data) {
+    footerStatus = 'Refresh failed. Showing the last scan.';
+  } else if (isShowingSnapshot) {
+    footerStatus = 'Showing the last scan while checking for changes...';
+  } else if (isFetching) {
+    footerStatus = 'Checking for changes...';
+  } else if (data?.partial || data?.parseError) {
+    footerStatus = data.parseError ? `Partial result. ${data.parseError}` : 'Partial result';
+  }
+
   return (
     <AccessibleDialog
       isOpen
       onClose={onClose}
       title="Check for modifications"
-      description={`Local working-copy truth for ${path}. Repository changes are checked only when requested.`}
+      description={path}
       icon={FileDiff}
       size="full"
       className="h-[82vh]"
@@ -255,9 +281,9 @@ export function ModificationsView({
             className="min-h-0 flex-1 overflow-auto"
             aria-busy={isFetching}
           >
-            {isLoading ? (
+            {isLoading && !data ? (
               <EmptyState icon={RefreshCw} spinning title="Reading working-copy status…" />
-            ) : error ? (
+            ) : error && !data ? (
               <EmptyState
                 icon={ShieldAlert}
                 tone="danger"
@@ -272,7 +298,13 @@ export function ModificationsView({
             ) : filteredEntries.length === 0 ? (
               <EmptyState
                 icon={CheckCircle}
-                title={filter === 'all' ? 'Working copy is clean' : `No ${filter} paths`}
+                title={
+                  relevantEntries.length > 0
+                    ? 'No matching paths'
+                    : isShowingSnapshot
+                      ? 'No changes in the last scan'
+                      : 'Working copy is clean'
+                }
                 detail={
                   data?.remoteChecked
                     ? 'No matching local or repository changes were found.'
@@ -309,12 +341,8 @@ export function ModificationsView({
 
         <div className="flex items-center justify-between gap-4 border-t border-border bg-bg-tertiary/35 px-5 py-2 text-xs text-text-muted">
           <span>{filteredEntries.length} matching paths</span>
-          <span className="truncate">
-            {data?.partial || data?.parseError
-              ? `Partial result${data.parseError ? ` — ${data.parseError}` : ''}`
-              : data?.remoteChecked
-                ? 'Local and repository status checked'
-                : 'Local status only'}
+          <span className="truncate" role="status">
+            {footerStatus}
           </span>
         </div>
       </div>
@@ -369,7 +397,8 @@ function ModificationRow({
   onResolve: (entry: SvnStatusEntry) => void;
   style: React.CSSProperties;
 }) {
-  const canDiff = !entry.isDirectory && ['M', 'R', 'A', 'C'].includes(entry.status);
+  const localStatus = entry.status === ' ' && entry.propsStatus === 'M' ? 'M' : entry.status;
+  const canDiff = !entry.isDirectory && ['M', 'R', 'A', 'C'].includes(localStatus);
   const isVersioned = entry.status !== '?';
   const revealOrDiff = () => (canDiff ? onDiff(entry.path) : onReveal(entry.path));
 
@@ -377,7 +406,7 @@ function ModificationRow({
     <div
       role="row"
       tabIndex={0}
-      aria-label={`${relativePath(root, entry.path)}, local status ${entry.status || 'none'}, repository status ${entry.remoteStatus || 'none'}`}
+      aria-label={`${relativePath(root, entry.path)}, local status ${localStatus.trim() || 'none'}, repository status ${entry.remoteStatus?.trim() || 'none'}`}
       className="group grid grid-cols-[minmax(260px,1fr)_110px_110px_90px_90px] items-center gap-3 border-b border-border-muted px-5 text-sm hover:bg-bg-tertiary/55"
       style={style}
       onDoubleClick={revealOrDiff}
@@ -411,7 +440,7 @@ function ModificationRow({
         </span>
       </div>
       <div role="cell" className="flex items-center gap-2">
-        {hasLocalChange(entry) ? <StatusIcon status={entry.status} size="sm" /> : <span>—</span>}
+        {hasLocalChange(entry) ? <StatusIcon status={localStatus} size="sm" /> : <span>—</span>}
         {entry.propsStatus && entry.propsStatus !== ' ' ? (
           <span className="text-2xs">props</span>
         ) : null}

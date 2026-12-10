@@ -56,6 +56,7 @@ const mockState = vi.hoisted(() => ({
   lstatSync: vi.fn().mockReturnValue({ isSymbolicLink: () => false }),
   workerRun: vi.fn().mockResolvedValue({}),
   workerCancel: vi.fn().mockReturnValue(true),
+  getInfo: vi.fn(),
 }));
 
 // Mock electron module
@@ -170,6 +171,11 @@ vi.mock('../../workers/WorkerPool', () => ({
     run: mockState.workerRun,
     cancel: mockState.workerCancel,
   }),
+}));
+
+vi.mock('../../services/svn-working-copy', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/svn-working-copy')>()),
+  getInfo: mockState.getInfo,
 }));
 
 // Import after mocking
@@ -287,6 +293,11 @@ describe('FS IPC Handlers', () => {
 
     it('should register fs:getDeepStatus handler', () => {
       expect(handlers.has('fs:getDeepStatus')).toBe(true);
+    });
+
+    it('should reject snapshot invalidation outside approved roots', async () => {
+      const handler = handlers.get('fs:invalidateStatusSnapshot');
+      await expect(handler!({}, '/unapproved')).rejects.toThrow('selected through ShellySVN');
     });
 
     it('should register fs:applyStatus handler', () => {
@@ -452,6 +463,21 @@ describe('FS IPC Handlers', () => {
   });
 
   describe('fs:getDirectoryMetadata', () => {
+    it('returns working-copy info without waiting for a status worker', async () => {
+      approvePathForIpc('/workspace');
+      const svnInfo = { workingCopyRoot: resolve('/workspace'), revision: 42 };
+      mockState.getInfo.mockResolvedValueOnce(svnInfo);
+      mockState.workerRun.mockClear();
+
+      const handler = handlers.get('fs:getDirectoryMetadata');
+      await expect(handler!({}, '/workspace', true)).resolves.toMatchObject({
+        isVersioned: true,
+        svnInfo,
+      });
+      expect(mockState.getInfo).toHaveBeenCalledWith(resolve('/workspace'), expect.any(AbortSignal));
+      expect(mockState.workerRun).not.toHaveBeenCalled();
+    });
+
     it('should reject metadata lookup outside approved roots', async () => {
       const handler = handlers.get('fs:getDirectoryMetadata');
       await expect(handler!({}, '/unapproved', false)).rejects.toThrow(
@@ -681,13 +707,9 @@ describe('FS IPC Handlers', () => {
 
     it('should reject deep status lookup outside approved roots', async () => {
       const handler = handlers.get('fs:getDeepStatus');
-      const result = (await handler!({ sender: { send: vi.fn() } }, '/unapproved')) as {
-        directStatus: Record<string, unknown>;
-        allEntries: unknown[];
-      };
-
-      expect(result.directStatus).toEqual({});
-      expect(result.allEntries).toEqual([]);
+      await expect(handler!({ sender: { send: vi.fn() } }, '/unapproved')).rejects.toThrow(
+        'selected through ShellySVN'
+      );
       expect(mockState.workerRun).not.toHaveBeenCalled();
     });
   });

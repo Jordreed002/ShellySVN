@@ -330,29 +330,33 @@ function asArray<T>(value: T | T[] | undefined): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
-export function parseSvnStatusXml(xml: string, basePath: string): SvnStatusResult {
+export function parseSvnStatusXml(
+  xml: string,
+  basePath: string,
+  onEntry?: (entry: SvnStatusResult['entries'][number], workingRevision?: number) => void
+): SvnStatusResult {
   const entries: SvnStatusResult['entries'] = [];
 
   try {
+    type ChangelistXml = { '@_name'?: string; entry?: StatusXmlEntry[] | StatusXmlEntry };
+    type StatusTargetXml = {
+      entry?: StatusXmlEntry[] | StatusXmlEntry;
+      changelist?: ChangelistXml | ChangelistXml[];
+    };
     const parsed = parseXmlHardened(xml) as {
       status?: {
-        target?: {
-          entry?: StatusXmlEntry[] | StatusXmlEntry;
-          changelist?:
-            | Array<{ '@_name'?: string; entry?: StatusXmlEntry[] | StatusXmlEntry }>
-            | { '@_name'?: string; entry?: StatusXmlEntry[] | StatusXmlEntry };
-        };
+        target?: StatusTargetXml | StatusTargetXml[];
+        changelist?: ChangelistXml | ChangelistXml[];
       };
     };
 
-    const target = parsed.status?.target;
-    if (!target) {
-      return { path: basePath, entries: [], revision: 0 };
-    }
-
+    const targets = asArray(parsed.status?.target);
     const entriesArray: Array<{ entry: StatusXmlEntry; changelist?: string }> = [
-      ...asArray(target.entry).map((entry) => ({ entry })),
-      ...asArray(target.changelist).flatMap((changelist) =>
+      ...targets.flatMap(({ entry }) => asArray(entry).map((entry) => ({ entry }))),
+      ...[
+        ...targets.flatMap(({ changelist }) => asArray(changelist)),
+        ...asArray(parsed.status?.changelist),
+      ].flatMap((changelist) =>
         asArray(changelist.entry).map((entry) => ({
           entry,
           changelist: changelist['@_name'],
@@ -374,7 +378,7 @@ export function parseSvnStatusXml(xml: string, basePath: string): SvnStatusResul
         parseBooleanAttribute(wcStatus['@_tree-conflicted']) || Boolean(wcStatus['tree-conflict']);
       const itemStatus = mapSvnStatus(wcStatus['@_item']);
 
-      entries.push({
+      const mapped: SvnStatusResult['entries'][number] = {
         path: entry['@_path'] || '',
         // A property-only conflict is reported in the second status column
         // while the text item may merely be "modified". Promote every SVN
@@ -411,7 +415,12 @@ export function parseSvnStatusXml(xml: string, basePath: string): SvnStatusResul
               type: wcStatus['tree-conflict']?.['@_type'],
             }
           : undefined,
-      });
+      };
+      entries.push(mapped);
+      if (onEntry) {
+        const workingRevision = wcStatus['@_revision'];
+        onEntry(mapped, workingRevision ? parseInt(workingRevision, 10) : undefined);
+      }
     }
   } catch (error) {
     return {

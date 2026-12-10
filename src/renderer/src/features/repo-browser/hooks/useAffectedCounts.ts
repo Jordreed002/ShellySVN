@@ -1,19 +1,12 @@
 /**
- * Affected-path counts for a pending remote operation (#69), with lazy
- * completion from the server.
- *
- * The confirmation dialog must be able to say "47 paths affected" for a move
- * or delete of a directory — and say so *honestly*. The browser already holds
- * most subtrees in TanStack Query (the tree pane lists them on expand), so
- * the count starts from that cache and only the directories that were never
- * listed are fetched, one `svn list --depth infinity` each, while the dialog
- * shows a "counting…" state. The summary therefore reads either a real number
- * or "at least N", never a guess dressed as one.
+ * Affected-path counts start with the loaded tree and probe a bounded number
+ * of unloaded subtrees. Partial counts remain lower bounds.
  */
 
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import type { SvnListResult } from '@shared/types';
+import type { SvnAffectedPathCount } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 
 import { computeAffectedCounts, type AffectedCounts, type RemoteOpItem } from '../lib/remoteOps';
 import { joinRepoUrl, pegToRevisionArg, REPO_BROWSER_QUERY_ROOT } from './queryKeys';
@@ -29,7 +22,7 @@ export interface UseAffectedCountsOptions {
   /** Server-side child counts from earlier `svn list` calls. */
   childCountByPath?: Readonly<Record<string, number | undefined>>;
   /** Injection seam for tests. */
-  listFn?: (url: string, revision: string) => Promise<SvnListResult>;
+  countFn?: (url: string, revision: string, signal: AbortSignal) => Promise<SvnAffectedPathCount>;
 }
 
 export interface UseAffectedCountsResult {
@@ -42,38 +35,42 @@ function affectedCountsQueryKey(rootUrl: string, path: string, revision: string)
   return [REPO_BROWSER_QUERY_ROOT, 'affected-count', rootUrl, path, revision] as const;
 }
 
+const MAX_AFFECTED_COUNT_PROBES = 4;
+
 export function useAffectedCounts(
   items: readonly RemoteOpItem[],
-  { rootUrl, peg, childrenByPath, childCountByPath, listFn }: UseAffectedCountsOptions
+  { rootUrl, peg, childrenByPath, childCountByPath, countFn }: UseAffectedCountsOptions
 ): UseAffectedCountsResult {
   const revision = pegToRevisionArg(peg ?? { kind: 'head' });
 
-  const base = useMemo(
-    () => computeAffectedCounts(items, { childrenByPath, childCountByPath }),
-    [items, childrenByPath, childCountByPath]
-  );
+  const { base, unloadedPaths } = useMemo(() => {
+    const unloadedPaths: string[] = [];
+    const base = computeAffectedCounts(items, { childrenByPath, childCountByPath }, (path) =>
+      unloadedPaths.push(path)
+    );
+    return { base, unloadedPaths };
+  }, [items, childrenByPath, childCountByPath]);
 
-  /*
-   * Which directory items the loaded tree cannot answer for. Recomputed with
-   * `childrenByPath` so a directory whose children land mid-dialog drops out
-   * of the lazy list instead of being counted twice.
-   */
   const unloadedDirs = useMemo(
     () =>
-      items
-        .filter((item) => item.kind === 'dir' && childrenByPath?.[item.path] === undefined)
-        .map((item) => item.path),
-    [items, childrenByPath]
+      unloadedPaths
+        // An opaque count may contain already selected or counted descendants.
+        // Leave it unresolved if a selection overlaps the subtree.
+        .filter((path) =>
+          items.every((item) => item.path === path || !item.path.startsWith(path ? `${path}/` : ''))
+        )
+        .slice(0, MAX_AFFECTED_COUNT_PROBES),
+    [items, unloadedPaths]
   );
 
-  // One query per unloaded directory; most confirmations need none, because
-  // the tree pane has usually listed the subtree already.
   const queries = useQueries({
     queries: unloadedDirs.map((path) => ({
       queryKey: affectedCountsQueryKey(rootUrl, path, revision),
-      queryFn: async (): Promise<SvnListResult> => {
-        if (listFn) return listFn(joinRepoUrl(rootUrl, path), revision);
-        return window.api.svn.list(joinRepoUrl(rootUrl, path), revision, 'infinity');
+      queryFn: ({ signal }): Promise<SvnAffectedPathCount> => {
+        const url = joinRepoUrl(rootUrl, path);
+        return countFn
+          ? countFn(url, revision, signal)
+          : window.api.svn.countAffectedPaths(url, revision, svnReadCancellation(signal));
       },
       staleTime: 30_000,
       retry: false,
@@ -86,31 +83,28 @@ export function useAffectedCounts(
     let pending = false;
     for (const query of queries) {
       if (query.isFetching) pending = true;
-      const listing = query.data;
-      if (listing && !listing.error) {
-        descendants += listing.entries.length;
-        resolved += 1;
+      const count = query.data;
+      if (count) {
+        descendants += count.descendants;
+        if (count.complete) resolved += 1;
       }
     }
     return { descendants, resolved, pending };
   }, [queries]);
 
   /*
-   * Merge: every unloaded dir a lazy listing answered contributes its entry
-   * count; ones still pending (or failed — the server may be unreachable)
-   * keep the "at least" wording alive by leaving the unloaded count > 0.
+   * Partial, failed, pending and unprobed directories keep the lower-bound wording.
    */
   const counts: AffectedCounts = useMemo(() => {
-    const unresolved = Math.max(0, unloadedDirs.length - lazyCounts.resolved);
+    const unresolved = Math.max(0, base.unloadedDirs - lazyCounts.resolved);
     return {
       direct: base.direct,
       knownDescendants: base.knownDescendants + lazyCounts.descendants,
       unloadedDirs: unresolved,
     };
-  }, [base, lazyCounts, unloadedDirs.length]);
+  }, [base, lazyCounts]);
 
-  const isCounting =
-    unloadedDirs.length > 0 && lazyCounts.pending && lazyCounts.resolved < unloadedDirs.length;
+  const isCounting = lazyCounts.pending;
 
   return { counts, isCounting };
 }

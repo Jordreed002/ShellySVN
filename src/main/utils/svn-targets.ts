@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { debug } from './debug';
+
 /**
  * Target escaping for every `svn` invocation that receives positional
  * targets (working-copy paths or repository URLs).
@@ -74,4 +79,74 @@ export function escapeLocalPegTargets(targets: string[]): string[] {
 /** Append positional targets after SVN's option terminator. */
 export function withSvnTargets(args: string[], targets: string[]): string[] {
   return [...args, '--', ...escapeLocalPegTargets(targets)];
+}
+
+// Leave room for Windows quoting, the executable, and options added by the runner.
+const MAX_INLINE_ARGUMENT_CHARACTERS = 20_000;
+
+function argumentCharacters(argument: string): number {
+  return argument.length + (argument.match(/["\\]/g)?.length ?? 0) + 3;
+}
+
+/** Run one command, using SVN's target file when the list would make argv too long. */
+export async function runWithSvnTargets<T>(
+  args: string[],
+  targets: string[],
+  run: (command: string[]) => Promise<T>
+): Promise<T> {
+  const command = withSvnTargets(args, targets);
+  const fits = (argv: string[]) =>
+    argv.reduce((length, argument) => length + argumentCharacters(argument), 0) <=
+    MAX_INLINE_ARGUMENT_CHARACTERS;
+  if (fits(command)) {
+    return run(command);
+  }
+
+  validateSvnTargets(targets);
+  // SVN decodes target files in the native locale and strips line-edge whitespace.
+  // Keep the first target and any path that might not round-trip in argv.
+  const inline = targets.slice(0, 1);
+  const fileTargets: string[] = [];
+  for (const target of targets.slice(1)) {
+    if (!/^[ -~]+$/.test(target) || target.trim() !== target) inline.push(target);
+    else fileTargets.push(target);
+  }
+  if (!fits(withSvnTargets(args, inline))) {
+    throw new Error('Too many paths require command-line encoding for one SVN operation.');
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'shellysvn-targets-'));
+  try {
+    const file = join(directory, 'targets.txt');
+    await writeFile(file, escapeLocalPegTargets(fileTargets).join('\n') + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    return await run(withSvnTargets([...args, '--targets', file], inline));
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch((error: unknown) =>
+      debug.warn('[SVN] Could not remove temporary target list:', error)
+    );
+  }
+}
+
+/** SVN status has no --targets option. Bound the argv and the amount of XML per probe. */
+export function svnStatusTargetBatches(targets: string[]): string[][] {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let characters = 0;
+  for (const target of targets) {
+    const size = argumentCharacters(target) + 1;
+    if (
+      batch.length &&
+      (batch.length === 128 || characters + size > MAX_INLINE_ARGUMENT_CHARACTERS)
+    ) {
+      batches.push(batch);
+      batch = [];
+      characters = 0;
+    }
+    batch.push(target);
+    characters += size;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
 }

@@ -172,7 +172,7 @@ describe('formatAffectedSummary', () => {
 
   it('says "at least" while folders remain unlisted', () => {
     expect(formatAffectedSummary({ direct: 1, knownDescendants: 46, unloadedDirs: 2 })).toBe(
-      'at least 47 paths affected (2 folders not yet listed)'
+      'at least 47 paths affected (2 folders not fully counted)'
     );
   });
 });

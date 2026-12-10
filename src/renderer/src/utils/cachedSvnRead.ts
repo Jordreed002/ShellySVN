@@ -1,10 +1,12 @@
 import { OFFLINE_CACHE_TTL_MS } from '@shared/constants';
+import { statusSummaryCacheKey, summarizeSvnStatus } from '@shared/svn-status-summary';
 import type {
   SvnCacheNamespace,
   SvnInfoResult,
   SvnListResult,
   SvnLogResult,
   SvnStatusResult,
+  SvnStatusSummary,
 } from '@shared/types';
 
 import { assertSuccessfulSvnRead } from './svnReadResult';
@@ -23,6 +25,7 @@ interface CachedReadOptions<T> {
   read: () => Promise<T>;
   validate?: (result: T) => T;
   ttlMs?: number;
+  persistInBackground?: boolean;
 }
 
 export async function readWithPersistentCache<T>({
@@ -32,6 +35,7 @@ export async function readWithPersistentCache<T>({
   read,
   validate,
   ttlMs = OFFLINE_CACHE_TTL_MS,
+  persistInBackground = false,
 }: CachedReadOptions<T>): Promise<CachedReadResult<T>> {
   const operationStartedAt = Date.now();
   let result: T;
@@ -48,11 +52,16 @@ export async function readWithPersistentCache<T>({
     };
   }
 
-  try {
-    await window.api.svnCache?.set(namespace, key, path, result, ttlMs, operationStartedAt);
-  } catch {
-    // A cache storage failure must not turn a successful SVN read into an error.
+  async function persist(): Promise<void> {
+    try {
+      await window.api.svnCache?.set(namespace, key, path, result, ttlMs, operationStartedAt);
+    } catch {
+      // A cache storage failure must not turn a successful SVN read into an error.
+    }
   }
+  if (persistInBackground) void persist();
+  else await persist();
+
   return {
     data: result,
     source: 'network',
@@ -63,22 +72,48 @@ export async function readWithPersistentCache<T>({
 
 export function readCachedInfo(
   path: string,
-  read: () => Promise<SvnInfoResult> = () => window.api.svn.info(path)
+  read: () => Promise<SvnInfoResult> = () => window.api.svn.info(path),
+  persistInBackground = false
 ): Promise<CachedReadResult<SvnInfoResult>> {
-  return readWithPersistentCache({ namespace: 'info', key: path, path, read });
+  return readWithPersistentCache({ namespace: 'info', key: path, path, read, persistInBackground });
 }
 
-export function readCachedStatus(
+export async function readCachedStatusSummary(
   path: string,
-  read: () => Promise<SvnStatusResult> = () => window.api.svn.status(path)
-): Promise<CachedReadResult<SvnStatusResult>> {
-  return readWithPersistentCache({
-    namespace: 'status',
-    key: path,
-    path,
-    read,
-    validate: assertSuccessfulSvnRead,
-  });
+  signal: AbortSignal,
+  read: () => Promise<SvnStatusSummary>
+): Promise<CachedReadResult<SvnStatusSummary>> {
+  const now = Date.now();
+  try {
+    const data = await read();
+    signal.throwIfAborted();
+    return { data, source: 'network', cachedAt: now, age: 0 };
+  } catch (error) {
+    signal.throwIfAborted();
+    const summary = await window.api.svnCache?.get<SvnStatusSummary>(
+      'status',
+      statusSummaryCacheKey(path)
+    );
+    signal.throwIfAborted();
+    if (summary) {
+      return {
+        data: summary.data,
+        source: 'cache',
+        cachedAt: summary.cachedAt,
+        age: Math.max(0, Date.now() - summary.cachedAt),
+      };
+    }
+    // Previous versions persisted the whole result under the path.
+    const cached = await window.api.svnCache?.get<SvnStatusResult>('status', path);
+    signal.throwIfAborted();
+    if (!cached) throw error;
+    return {
+      data: summarizeSvnStatus(cached.data.entries),
+      source: 'cache',
+      cachedAt: cached.cachedAt,
+      age: Math.max(0, Date.now() - cached.cachedAt),
+    };
+  }
 }
 
 export function getListCacheKey(

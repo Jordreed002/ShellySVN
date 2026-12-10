@@ -133,7 +133,7 @@ describe('useRepoDiff', () => {
     expect(diff).toHaveBeenCalledWith(
       WC,
       undefined,
-      expect.objectContaining({ signal: expect.anything() })
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
     );
     expect(diffUrls).not.toHaveBeenCalled();
   });
@@ -147,7 +147,7 @@ describe('useRepoDiff', () => {
     expect(diffUrls).toHaveBeenCalledWith(
       `${URL}@4821`,
       `${URL}@HEAD`,
-      expect.objectContaining({ signal: expect.anything() })
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
     );
     expect(diff).not.toHaveBeenCalled();
   });

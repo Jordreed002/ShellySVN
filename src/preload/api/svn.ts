@@ -1,5 +1,6 @@
 import type { IpcRenderer } from 'electron';
 import type {
+  CancellableRequestOptions,
   CheckoutOptions,
   CheckoutProgress,
   ElectronAPI,
@@ -33,31 +34,32 @@ function latestId(ids: Set<string>): string | undefined {
 function invokeCancellableWorkerJob<T>(
   invokeIpc: InvokeIpc,
   operationPrefix: string,
-  signal: AbortSignal | undefined,
+  options: CancellableRequestOptions | undefined,
   invoke: (workerJobId?: string) => Promise<T>
 ): Promise<T> {
-  // An AbortSignal loses its prototype methods when passed across Electron's
-  // contextBridge boundary, so guard against a signal that can't register
-  // listeners and simply run without cancellation support in that case.
-  if (!signal || typeof signal.addEventListener !== 'function') {
-    return invoke();
-  }
-
+  const signal = options?.signal;
+  const nativeSignal =
+    !options?.subscribeAbort && typeof signal?.addEventListener === 'function' ? signal : undefined;
+  if (!options?.subscribeAbort && !nativeSignal) return invoke();
   const workerJobId = createOperationId(operationPrefix);
-
-  if (signal.aborted) {
+  let started = false;
+  let aborted = nativeSignal?.aborted === true;
+  const abortHandler = () => {
+    aborted = true;
+    if (started) void invokeIpc('svn:cancelWorkerJob', workerJobId).catch(() => undefined);
+  };
+  const unsubscribe = options?.subscribeAbort?.(abortHandler);
+  nativeSignal?.addEventListener('abort', abortHandler, { once: true });
+  const cleanup = () => {
+    unsubscribe?.();
+    nativeSignal?.removeEventListener('abort', abortHandler);
+  };
+  if (aborted) {
+    cleanup();
     return Promise.reject(new Error('Operation cancelled'));
   }
-
-  const abortHandler = () => {
-    void invokeIpc('svn:cancelWorkerJob', workerJobId);
-  };
-
-  signal.addEventListener('abort', abortHandler, { once: true });
-
-  return invoke(workerJobId).finally(() => {
-    signal.removeEventListener('abort', abortHandler);
-  });
+  started = true;
+  return invoke(workerJobId).finally(cleanup);
 }
 
 function invokeWithOperationProgress<T>(
@@ -120,22 +122,27 @@ export function createSvnApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): El
     verifyCredentials: (url, username, password) =>
       invokeIpc('svn:verifyCredentials', url, username, password),
     cat: (target, revision?, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-cat', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-cat', options, (workerJobId) =>
         invokeIpc('svn:cat', target, revision, workerJobId)
       ),
     status: (path, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-status', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-status', options, (workerJobId) =>
         invokeIpc('svn:status', path, workerJobId)
       ),
+    statusSummary: (path, options?) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-status-summary', options, (workerJobId) =>
+        invokeIpc('svn:statusSummary', path, workerJobId)
+      ),
     statusRemote: (path, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-status-remote', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-status-remote', options, (workerJobId) =>
         invokeIpc('svn:statusRemote', path, workerJobId)
       ),
     workingCopyUpgradeStatus: (path) => invokeIpc('svn:workingCopyUpgradeStatus', path),
     upgradeWorkingCopy: (path) => invokeIpc('svn:upgradeWorkingCopy', path),
     log: (path, limit?, startRev?, endRev?, useMergeHistory?, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-log', options?.signal, (workerJobId) => {
-        const { signal: _signal, ...serializableOptions } = options ?? {};
+      invokeCancellableWorkerJob(invokeIpc, 'svn-log', options, (workerJobId) => {
+        const { signal: _signal, subscribeAbort: _subscribeAbort, ...serializableOptions } =
+          options ?? {};
         return invokeIpc(
           'svn:log',
           path,
@@ -157,15 +164,15 @@ export function createSvnApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): El
     infoUrl: (url) => invokeIpc('svn:infoUrl', url),
     getWorkingCopyContext: (path) => invokeIpc('svn:getWorkingCopyContext', path),
     diff: (path, revision?, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-diff', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-diff', options, (workerJobId) =>
         invokeIpc('svn:diff', path, revision, workerJobId)
       ),
     diffUrls: (leftUrl, rightUrl, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-diff-urls', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-diff-urls', options, (workerJobId) =>
         invokeIpc('svn:diffUrls', leftUrl, rightUrl, workerJobId)
       ),
     diffStreaming: (path, revision?, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-diff-streaming', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-diff-streaming', options, (workerJobId) =>
         invokeIpc('svn:diffStreaming', path, revision, workerJobId)
       ),
     update: (path, depth?, options?) => invokeIpc('svn:update', path, depth, options),
@@ -380,11 +387,15 @@ export function createSvnApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): El
     editRevprop: (url, revision, propName, newValue, confirmation?) =>
       invokeIpc('svn:editRevprop', url, revision, propName, newValue, confirmation),
     blame: (path, startRevision?, endRevision?, options?) =>
-      invokeCancellableWorkerJob(invokeIpc, 'svn-blame', options?.signal, (workerJobId) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-blame', options, (workerJobId) =>
         invokeIpc('svn:blame', path, startRevision, endRevision, workerJobId)
       ) as Promise<SvnBlameResult>,
     list: (url, revision?, depth?, authSessionId?) =>
       invokeIpc('svn:list', url, revision, depth, authSessionId) as Promise<SvnListResult>,
+    countAffectedPaths: (url, revision, options) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-affected-count', options, (jobId) =>
+        invokeIpc('svn:countAffectedPaths', url, revision, jobId)
+      ),
     patch: {
       create: (paths, outputPath) =>
         invokeIpc('svn:patch:create', paths, outputPath) as Promise<{
@@ -432,7 +443,12 @@ export function createSvnApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): El
     scanSecrets: (paths, options?) => invokeIpc('svn:scanSecrets', paths, options),
     detectWcRelinks: () => invokeIpc('svn:detectWcRelinks'),
     applyWcRelink: (proposal) => invokeIpc('svn:applyWcRelink', proposal),
-    workingCopyHealth: (workingCopyPath) => invokeIpc('svn:workingCopyHealth', workingCopyPath),
+    workingCopyHealth: (workingCopyPath, options) =>
+      invokeCancellableWorkerJob(invokeIpc, 'svn-health', options, (workerJobId) =>
+        workerJobId
+          ? invokeIpc('svn:workingCopyHealth', workingCopyPath, workerJobId)
+          : invokeIpc('svn:workingCopyHealth', workingCopyPath)
+      ),
     createSampleRepository: () => invokeIpc('svn:createSampleRepository'),
     commandTimeline: () => invokeIpc('svn:commandTimeline'),
     clearCommandTimeline: () => invokeIpc('svn:commandTimeline:clear'),

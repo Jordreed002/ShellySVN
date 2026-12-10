@@ -51,8 +51,9 @@ export function invalidateWorkingCopyViews(
       queryClient.invalidateQueries({ queryKey: svnChildCommits(targetPath) });
     }
 
+    queryClient.invalidateQueries({ queryKey: fsGetStatus(targetPath) });
+
     if (shouldInvalidateStatus) {
-      queryClient.invalidateQueries({ queryKey: fsGetStatus(targetPath) });
       queryClient.invalidateQueries({ queryKey: fsGetDeepStatus(targetPath) });
     }
   }

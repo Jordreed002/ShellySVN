@@ -90,6 +90,29 @@ beforeEach(() => {
   });
 });
 
+describe('svn-runner output capture', () => {
+  it('decodes cross-chunk UTF-8 and retains a contiguous capped prefix', async () => {
+    const process = makeFakeProcess();
+    mockState.spawn.mockReturnValue(process);
+    const chunks: string[] = [];
+    const result = runResolvedSvn(INFO_ARGS, {
+      svnCommand: 'svn',
+      context: { sslVerify: true },
+      maxStdoutBytes: 3,
+      onStdout: (chunk) => chunks.push(chunk),
+    });
+    await settle();
+    const bytes = Buffer.from('ab😀c');
+    process.stdout.emit('data', bytes.subarray(0, 4));
+    process.stdout.emit('data', bytes.subarray(4));
+    process.stdout.emit('data', Buffer.from('z'));
+    process.emit('close', 0);
+
+    await expect(result).resolves.toMatchObject({ stdout: 'ab', stdoutTruncated: true });
+    expect(chunks.join('')).toBe('ab😀cz');
+  });
+});
+
 describe('svn-runner client-certificate configuration', () => {
   it('passes a configured client certificate as servers config overrides, not --certificate', async () => {
     await runInfo({ clientCertificatePath: 'C:\\certs\\client.p12' });

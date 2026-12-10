@@ -5,7 +5,6 @@ import { useSettings } from './useSettings';
 import { confirmAppAction, promptAppInput } from '../utils/dialogs';
 import { invalidateWorkingCopyViews } from '../features/files/useInvalidateStatus';
 import { resetRepositoryQueries } from '../lib/queryKeys';
-import { withIpcTimeout } from '../lib/queryTimeout';
 
 interface SvnActionResult {
   success: boolean;
@@ -206,10 +205,6 @@ export function useSvnActions() {
             filesProcessed: current?.filesProcessed || paths.length,
             ...(result.revision !== null ? { revision: result.revision } : {}),
           }));
-          // Invalidate all status caches for all committed paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to clean status for committed files
           await updateOverlaysIfEnabled(paths, ' ');
           // Show notification if enabled
@@ -246,7 +241,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, updateOverlaysIfEnabled]
   );
 
   /**
@@ -283,10 +278,6 @@ export function useSvnActions() {
         const result = await window.api.svn.revert(paths, depth);
 
         if (result.success) {
-          // Invalidate all status caches for all reverted paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to clean status for reverted files
           await updateOverlaysIfEnabled(paths, ' ');
           return { success: true };
@@ -301,7 +292,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, confirmRiskyAction, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, confirmRiskyAction, updateOverlaysIfEnabled]
   );
 
   /**
@@ -316,10 +307,6 @@ export function useSvnActions() {
         const result = await window.api.svn.add(paths);
 
         if (result.success) {
-          // Invalidate all status caches for all added paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to 'A' (added) status
           await updateOverlaysIfEnabled(paths, 'A');
           return { success: true };
@@ -334,7 +321,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, updateOverlaysIfEnabled]
   );
 
   /**
@@ -358,10 +345,6 @@ export function useSvnActions() {
         const result = await window.api.svn.delete(paths);
 
         if (result.success) {
-          // Invalidate all status caches for all deleted paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to 'D' (deleted) status
           await updateOverlaysIfEnabled(paths, 'D');
           return { success: true };
@@ -376,7 +359,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, confirmRiskyAction, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, confirmRiskyAction, updateOverlaysIfEnabled]
   );
 
   /**
@@ -551,11 +534,7 @@ export function useSvnActions() {
       setLastError(null);
 
       try {
-        const result = await withIpcTimeout(
-          () => window.api.svn.relocate(fromUrl, toUrl, path),
-          undefined,
-          'svn relocate'
-        );
+        const result = await window.api.svn.relocate(fromUrl, toUrl, path);
 
         if (result.success) {
           resetRepositoryQueries(queryClient, { previousRepoUrl: fromUrl, workingCopyPath: path });
@@ -598,11 +577,7 @@ export function useSvnActions() {
       setLastError(null);
 
       try {
-        const result = await withIpcTimeout(
-          () => window.api.svn.switch(path, targetUrl, revision),
-          undefined,
-          'svn switch'
-        );
+        const result = await window.api.svn.switch(path, targetUrl, revision);
 
         if (result.success) {
           resetRepositoryQueries(queryClient, {

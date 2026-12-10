@@ -18,7 +18,7 @@
  * Failures degrade to "no override" — routing must never fail an operation.
  */
 
-import { existsSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import type { ConnectionProfile } from '@shared/types';
@@ -44,11 +44,11 @@ const REPOSITORY_URL_PATTERN = /^(?:https?|svn(?:\+ssh)?):\/\//i;
  * that does not exist yet). Bounded like `resolveShelfStoreRoot`
  * (svn-portable-shelves.ts) so a pathological `..` loop cannot spin.
  */
-export function resolveWorkingCopyRoot(candidate: string): string | undefined {
+export async function resolveWorkingCopyRoot(candidate: string): Promise<string | undefined> {
   const resolved = resolve(candidate);
   let current = resolved;
   for (let hops = 0; hops < 64; hops += 1) {
-    if (probeSvnAdminArea(join(current, '.svn'))) return current;
+    if (await probeSvnAdminArea(join(current, '.svn'))) return current;
     const parent = dirname(current);
     if (parent === current) return undefined;
     current = parent;
@@ -56,9 +56,18 @@ export function resolveWorkingCopyRoot(candidate: string): string | undefined {
   return undefined;
 }
 
-// Test seam for suites that cannot mock `node:fs` wholesale (jsdom-based
+async function svnAdminAreaExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Test seam for suites that cannot mock `node:fs/promises` wholesale (jsdom-based
 // executor tests): swap the `.svn` admin-area probe.
-let probeSvnAdminArea: (path: string) => boolean = existsSync;
+let probeSvnAdminArea: (path: string) => boolean | Promise<boolean> = svnAdminAreaExists;
 
 export function setSvnAdminAreaProbeForTests(probe: (path: string) => boolean): void {
   probeSvnAdminArea = probe;
@@ -137,7 +146,7 @@ export function resetWcOperationContextForTests(): void {
   overridesCache = null;
   profilesCache = null;
   workingCopyUrlLookup = () => [];
-  probeSvnAdminArea = existsSync;
+  probeSvnAdminArea = svnAdminAreaExists;
 }
 
 const NO_CONTEXT: ResolvedWcOperationContext = { context: {}, source: 'none' };
@@ -163,7 +172,7 @@ export async function resolveWcContextForOperation(
   // runs in, then any monitored working copy the target URL belongs to.
   const candidates: string[] = [];
   if (hasOverrides && cwd) {
-    const root = resolveWorkingCopyRoot(cwd);
+    const root = await resolveWorkingCopyRoot(cwd);
     if (root) candidates.push(root);
   }
   if (hasOverrides && repoUrl) {

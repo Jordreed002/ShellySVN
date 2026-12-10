@@ -2,7 +2,7 @@
 
 Updated: 2026-10-04
 
-The current exact inventory is **9 direct `.skip` references**, **22 `skipIf` modifiers**, and
+The current exact inventory is **11 direct `.skip` references**, **23 `skipIf` modifiers**, and
 **1 `runIf` modifier**. `scripts/check-skipped-tests.mjs` scans `src`, `packages`, and `tests` and
 fails if any per-file count is added, removed, or changed without an accompanying inventory update.
 
@@ -18,10 +18,11 @@ the guard.
 | `src/main/services/__tests__/svn-release-workflows.real.test.ts` |     1 | `describeIfSvn` selects `describe.skip` when the SVN toolchain is absent. Keep until every supported test environment provides `svn` and `svnadmin`.                  |
 | `src/main/services/__tests__/svn-working-copy.real.test.ts`      |     1 | `describeIfSvn` selects `describe.skip` when the SVN toolchain is absent. Keep for the same toolchain portability requirement.                                        |
 | `tests/e2e/conflict-resolution.spec.ts`                          |     1 | Declarative toolchain guard (`test.skip(!svnToolchainAvailable, …)` at describe level, macOS-gate pattern): the test builds a real `file://` conflicted working copy via `tests/helpers/svn-fixture.ts`. Keep while local E2E remains runnable without that optional toolchain. |
-| `tests/e2e/file-operations.spec.ts`                              |     3 | Declarative toolchain guards on the delete-confirm, lock-management and properties dialog tests, which now build a real `file://` working copy (`svn-fixture.ts`) instead of skipping when the app starts without one. |
+| `tests/e2e/file-operations.spec.ts`                              |     4 | SVN toolchain guards for nested Changes, delete confirmation, lock management, and the properties dialog. |
 | `tests/e2e/macos-integrations.spec.ts`                           |     1 | Platform guard; the test runs only on macOS.                                                                                                                          |
 | `tests/e2e/svn-operations.spec.ts`                               |     2 | Declarative toolchain guards on the two commit-dialog tests, which now build a real modified working copy (`svn-fixture.ts`) instead of skipping when the app starts without one. |
-| **Total**                                                        | **9** |                                                                                                                                                                       |
+| `tests/e2e/visual-regression-working-copy.spec.ts`                |     1 | Requires the SVN toolchain and the Docker compatibility lab. |
+| **Total**                                                        | **11** | |
 
 ## Conditional Modifier Inventory
 
@@ -42,7 +43,8 @@ the guard.
 | `src/main/utils/__tests__/approved-paths.test.ts`                  | `skipIf` |      1 | POSIX path/permission behavior; skipped on Windows.            |
 | `src/main/utils/__tests__/path-guard.test.ts`                      | `skipIf` |      5 | POSIX symlink containment behavior; skipped on Windows.        |
 | `src/main/utils/__tests__/process-tree.test.ts`                    | `skipIf` |      1 | POSIX process-tree termination; skipped on Windows.            |
-| **Total**                                                          |          | **23** | **22 `skipIf`, 1 `runIf`**                                     |
+| `src/main/workers/__tests__/WorkerPool.test.ts`                   | `skipIf` |      1 | Windows-only worker child cleanup. |
+| **Total**                                                          |          | **24** | **23 `skipIf`, 1 `runIf`**                                     |
 
 ## Governance
 

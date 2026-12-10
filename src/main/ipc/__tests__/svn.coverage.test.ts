@@ -29,6 +29,10 @@ vi.mock('../../services/svn-native-auth', () => ({
   removeNativeAuth: vi.fn(),
 }));
 vi.mock('../../services/svn-content', () => ({ catRepositoryFile: vi.fn() }));
+vi.mock('../../services/svn-affected-count', () => ({
+  countAffectedPaths: vi.fn(),
+  cancelAffectedPathCount: vi.fn().mockReturnValue(false),
+}));
 vi.mock('../../services/svn-history', () => ({
   getBlame: vi.fn(),
   getDiff: vi.fn(),
@@ -89,6 +93,7 @@ vi.mock('../../utils/approved-paths', () => ({
   approvePathForIpcAsync: vi.fn((path: string) => path),
   assertPathApprovedForIpc: vi.fn((path: string) => path),
   assertPathApprovedForIpcAsync: vi.fn((path: string) => path),
+  isPathApprovedForIpcAsync: vi.fn().mockResolvedValue(true),
 }));
 vi.mock('../monitor', () => ({
   getMonitoredWorkingCopies: vi.fn(() => [
@@ -164,8 +169,16 @@ vi.mock('../../services/sample-repository', () => ({
 vi.mock('../../services/status-service', () => ({
   getStatusService: vi.fn(() => ({ invalidatePaths: vi.fn() })),
 }));
+vi.mock('../../services/svn-status-worker', () => ({
+  cancelLocalStatusRequest: vi.fn(),
+  getWorkerSvnStatusSummary: vi.fn(),
+}));
+const cacheSet = vi.hoisted(() => vi.fn().mockResolvedValue({ success: true }));
 vi.mock('../../services/svn-cache-service', () => ({
-  getSvnCacheService: vi.fn(() => ({ clearPath: vi.fn().mockResolvedValue(undefined) })),
+  getSvnCacheService: vi.fn(() => ({
+    clearPaths: vi.fn().mockResolvedValue(undefined),
+    set: cacheSet,
+  })),
 }));
 vi.mock('../../services/svn-working-copy', () => ({
   add: vi.fn(),
@@ -196,7 +209,7 @@ vi.mock('../../services/svn-working-copy-repair', () => ({
   repairWorkingCopy: vi.fn(),
 }));
 vi.mock('../../workers/WorkerPool', () => ({
-  getSharedWorkerPool: vi.fn(() => ({ cancel: vi.fn(() => true) })),
+  getSharedWorkerPool: vi.fn(() => ({ cancelRequest: vi.fn(() => true) })),
 }));
 vi.mock('../../utils/svn-errors', () => ({
   getSvnReadError: vi.fn(() => ({
@@ -224,6 +237,7 @@ import * as pristine from '../../services/pristine-analyzer';
 import * as secrets from '../../services/secret-scanner';
 import * as relink from '../../services/wc-relink-detector';
 import { getStatusService } from '../../services/status-service';
+import { getWorkerSvnStatusSummary } from '../../services/svn-status-worker';
 import { getSvnReadError } from '../../utils/svn-errors';
 import { assertPathApprovedForIpcAsync } from '../../utils/approved-paths';
 import { getMonitoredWorkingCopies, renameMonitoredWorkingCopy } from '../monitor';
@@ -254,6 +268,7 @@ const ARGS: Record<string, unknown[]> = {
   'svn:cat': ['/wc/f', '5', 'job1'],
   'svn:revertPreview': [['/wc/a'], 'infinity'],
   'svn:status': ['/wc', 'job1'],
+  'svn:statusSummary': ['/wc', 'job1'],
   'svn:statusRemote': ['/wc', 'job1'],
   'svn:cancelWorkerJob': ['job1'],
   'svn:workingCopyUpgradeStatus': ['/wc'],
@@ -356,6 +371,7 @@ const ARGS: Record<string, unknown[]> = {
   ],
   'svn:blame': ['/wc/f', 1, 5, 'job1'],
   'svn:list': ['https://svn/r', '3', 'immediates', 's1'],
+  'svn:countAffectedPaths': ['https://svn/r', '3', 'count-1'],
   'svn:patch:create': [['/wc/a'], '/out.patch'],
   'svn:patch:apply': ['/in.patch', '/wc', false, {}],
   'svn:externals:list': ['/wc'],
@@ -404,6 +420,53 @@ describe('svn IPC handlers — wiring', () => {
   it('svn:status delegates path and worker job id', async () => {
     await handlers.get('svn:status')!(event(), '/wc', 'job1');
     expect(vi.mocked(wc.getStatus)).toHaveBeenCalledWith('/wc', 'job1');
+  });
+
+  it('svn:statusSummary returns the compact projection without reading full status', async () => {
+    const summary = {
+      changes: 50_000,
+      conflicts: 0,
+      hasMissing: true,
+      problems: { 'text-conflict': 0, 'tree-conflict': 0, missing: 50_000, 'stale-lock': 0 },
+    };
+    vi.mocked(getWorkerSvnStatusSummary).mockResolvedValueOnce(summary).mockResolvedValueOnce(summary);
+    const handler = handlers.get('svn:statusSummary')!;
+    expect(await handler(event(), '/wc', 'job1')).toBe(summary);
+    expect(await handler(event(), '/wc', 'job2')).toBe(summary);
+    expect(getWorkerSvnStatusSummary).toHaveBeenCalledWith('/wc', {
+      jobId: 'job1',
+      preparePath: expect.any(Function),
+    });
+    expect(wc.getStatus).not.toHaveBeenCalled();
+    expect(cacheSet).not.toHaveBeenCalled();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(cacheSet).toHaveBeenCalledExactlyOnceWith('status', '["summary","/wc"]', '/wc', summary, {
+      ttlMs: expect.any(Number),
+      operationStartedAt: expect.any(Number),
+    });
+  });
+
+  it('persists the full status snapshot only once across multiple full-view requests', async () => {
+    const status = { path: '/wc', entries: [], revision: 1 };
+    vi.mocked(wc.getStatus).mockResolvedValueOnce(status).mockResolvedValueOnce({ ...status });
+    const handler = handlers.get('svn:status')!;
+
+    expect(await handler(event(), '/wc', 'job1')).toBe(status);
+    expect(await handler(event(), '/wc', 'job2')).toEqual(status);
+    expect(cacheSet).not.toHaveBeenCalled();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(cacheSet).toHaveBeenCalledExactlyOnceWith('status', '/wc', '/wc', status, {
+      ttlMs: expect.any(Number),
+      operationStartedAt: expect.any(Number),
+    });
+  });
+
+  it('does not persist a status failure with an empty entries array', async () => {
+    const status = { path: '/wc', entries: [], revision: 0, error: 'SVN status failed' };
+    vi.mocked(wc.getStatus).mockResolvedValueOnce(status);
+    expect(await handlers.get('svn:status')!(event(), '/wc', 'job1')).toBe(status);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(cacheSet).not.toHaveBeenCalled();
   });
 
   it('svn:log delegates the full argument set', async () => {

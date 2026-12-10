@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SvnDiffResult } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { DialogBase } from './DialogBase';
 import { VirtualizedDiffViewer } from './VirtualizedDiffViewer';
 import {
@@ -151,9 +152,11 @@ export function DiffWizard({ isOpen, onClose, defaultLeft, defaultRight }: DiffW
           resolveSide(leftSide, controller.signal),
           resolveSide(rightSide, controller.signal),
         ]);
-        const result = await window.api.svn.diffUrls(leftOperand, rightOperand, {
-          signal: controller.signal,
-        });
+        const result = await window.api.svn.diffUrls(
+          leftOperand,
+          rightOperand,
+          svnReadCancellation(controller.signal)
+        );
         if (controller.signal.aborted) return;
         if (result.error) {
           setError(result.error);

@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SvnStatusEntry, SvnStatusChar } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
 import { fsGetDeepStatus, fsGetStatus } from '@renderer/lib/queryKeys';
 
@@ -126,9 +127,10 @@ export function useIncrementalStatus(options: IncrementalStatusOptions) {
 
     try {
       // First, get the raw status output
-      const statusResult = await window.api.svn.status(path, {
-        signal: abortControllerRef.current.signal,
-      });
+      const statusResult = await window.api.svn.status(
+        path,
+        svnReadCancellation(abortControllerRef.current.signal)
+      );
       assertSuccessfulSvnRead(statusResult);
 
       if (abortControllerRef.current?.signal.aborted) {

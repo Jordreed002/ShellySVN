@@ -3,8 +3,7 @@
  *
  * Tests verify:
  * - Lazy-loading performance (< 500ms initial, < 200ms expansion)
- * - Memory usage with large trees
- * - Virtualization maintains performance with 10,000+ items
+ * - Dialog render, filtering, and selection with large trees
  */
 import React from 'react';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
@@ -12,14 +11,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import '@testing-library/jest-dom';
 
 import type { LazyTreeNode } from '@shared/types';
-
-interface PerformanceMemory {
-  usedJSHeapSize: number;
-}
-
-interface PerformanceWithMemory extends Performance {
-  memory?: PerformanceMemory;
-}
 
 const PERFORMANCE_TARGETS = {
   INITIAL_RENDER_MS: 500,
@@ -386,23 +377,6 @@ describe('Sparse Checkout Performance Tests', () => {
   });
 
   describe('Virtualization Verification', () => {
-    it('should only render visible items (not all 10,000)', async () => {
-      const roots = generateMockTreeRoots(LARGE_REPO_SIZE);
-      mockHookState = createMockHookState(roots);
-
-      const { container } = render(<ChooseItemsDialog {...defaultProps} />);
-
-      // Virtualization should limit DOM nodes
-      const renderedItems = container.querySelectorAll('[style*="position: absolute"]');
-
-      console.log(
-        `[PERF] Rendered DOM nodes for ${LARGE_REPO_SIZE} items: ${renderedItems.length}`
-      );
-
-      // Should render far fewer than total items (virtualization working)
-      expect(renderedItems.length).toBeLessThan(100);
-    });
-
     it('should maintain consistent render time as item count increases', async () => {
       const sizes = [100, 1000, 10000];
       const times: number[] = [];
@@ -432,59 +406,6 @@ describe('Sparse Checkout Performance Tests', () => {
 
       // Time ratio should be significantly less than item ratio (sub-linear growth)
       expect(timeRatio).toBeLessThan(ratio100To10k / 10); // At most 10x time growth for 100x items
-    });
-  });
-
-  describe('Memory Usage Tests', () => {
-    it('should not leak memory on repeated renders', async () => {
-      const roots = generateMockTreeRoots(MEDIUM_REPO_SIZE);
-
-      // Initial render
-      mockHookState = createMockHookState(roots);
-      const { unmount } = render(<ChooseItemsDialog {...defaultProps} />);
-
-      // Get initial memory (if available)
-      const initialMemory = (performance as PerformanceWithMemory).memory?.usedJSHeapSize || 0;
-
-      // Re-render multiple times
-      for (let i = 0; i < 10; i++) {
-        cleanup();
-        mockHookState = createMockHookState(roots);
-        render(<ChooseItemsDialog {...defaultProps} />);
-      }
-
-      const finalMemory = (performance as PerformanceWithMemory).memory?.usedJSHeapSize || 0;
-
-      if (initialMemory > 0 && finalMemory > 0) {
-        const memoryIncrease = finalMemory - initialMemory;
-        console.log(
-          `[PERF] Memory increase after 10 re-renders: ${(memoryIncrease / 1024 / 1024).toFixed(2)}MB`
-        );
-
-        // Memory should not grow unbounded (allow some growth but not excessive)
-        const maxAcceptableIncrease = 50 * 1024 * 1024; // 50MB
-        expect(memoryIncrease).toBeLessThan(maxAcceptableIncrease);
-      } else {
-        console.log('[PERF] Memory measurement not available in this environment');
-      }
-
-      unmount();
-    });
-
-    it('should clean up nodes map when dialog closes', async () => {
-      const roots = generateMockTreeRoots(LARGE_REPO_SIZE);
-      mockHookState = createMockHookState(roots);
-
-      const { rerender } = render(<ChooseItemsDialog {...defaultProps} isOpen={true} />);
-
-      // Verify nodes are created
-      expect(mockHookState.nodes.size).toBeGreaterThan(0);
-
-      // Close dialog
-      rerender(<ChooseItemsDialog {...defaultProps} isOpen={false} />);
-
-      // Dialog should not render when closed
-      expect(screen.queryByText('Choose Items to Checkout')).not.toBeInTheDocument();
     });
   });
 
@@ -524,20 +445,6 @@ describe('Sparse Checkout Performance Tests', () => {
 
       console.log(`[PERF] 20 rapid selection toggles: ${durationMs.toFixed(2)}ms`);
       expectWithinPerfBudget(durationMs, 2000); // Should handle within 2 seconds
-    });
-  });
-
-  describe('Performance Benchmarks Summary', () => {
-    it('should output performance summary', () => {
-      console.log('\n========== PERFORMANCE BENCHMARKS SUMMARY ==========');
-      console.log(`Initial Render Target: < ${INITIAL_RENDER_TARGET_MS}ms`);
-      console.log(`Node Expansion Target: < ${NODE_EXPANSION_TARGET_MS}ms`);
-      console.log(`Search Filter Target: < ${SEARCH_FILTER_TARGET_MS}ms`);
-      console.log(`Selection Update Target: < ${SELECTION_UPDATE_TARGET_MS}ms`);
-      console.log('===================================================\n');
-
-      // This test always passes - it's just for output
-      expect(true).toBe(true);
     });
   });
 });

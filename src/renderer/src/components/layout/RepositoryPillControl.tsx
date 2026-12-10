@@ -24,7 +24,7 @@ export function RepositoryPillControl({
   onContextMenu,
 }: RepositoryPillControlProps) {
   const { data: workingCopyInfo } = useWorkingCopyInfo(workingCopyPath);
-  const overview = useWorkingCopyOverview(recentRepositories);
+  const overview = useWorkingCopyOverview(recentRepositories, workingCopyPath);
   const knownRoots = useMemo(
     () => collectRepositoryRoots(recentRepositories, overview),
     [recentRepositories, overview]

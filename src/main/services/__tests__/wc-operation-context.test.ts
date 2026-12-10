@@ -15,11 +15,13 @@ vi.mock('../../ipc/store', () => ({
 }));
 
 const existsState = vi.hoisted(() => new Set<string>());
-vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs')>();
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
-    existsSync: (path: string) => existsState.has(path),
+    access: async (path: string) => {
+      if (!existsState.has(path)) throw new Error('Path does not exist');
+    },
   };
 });
 
@@ -55,16 +57,16 @@ beforeEach(() => {
 });
 
 describe('resolveWorkingCopyRoot', () => {
-  it('walks up from a nested path to the .svn admin area', () => {
-    expect(resolveWorkingCopyRoot(join(WC_ROOT, 'trunk', 'src', 'deep'))).toBe(WC_ROOT);
+  it('walks up from a nested path to the .svn admin area asynchronously', async () => {
+    await expect(resolveWorkingCopyRoot(join(WC_ROOT, 'trunk', 'src', 'deep'))).resolves.toBe(WC_ROOT);
   });
 
-  it('returns the root itself when it owns .svn', () => {
-    expect(resolveWorkingCopyRoot(WC_ROOT)).toBe(WC_ROOT);
+  it('returns the root itself when it owns .svn', async () => {
+    await expect(resolveWorkingCopyRoot(WC_ROOT)).resolves.toBe(WC_ROOT);
   });
 
-  it('returns undefined above a tree with no .svn (e.g. a fresh checkout destination)', () => {
-    expect(resolveWorkingCopyRoot('C:\\fresh\\destination')).toBeUndefined();
+  it('returns undefined above a tree with no .svn (e.g. a fresh checkout destination)', async () => {
+    await expect(resolveWorkingCopyRoot('C:\\fresh\\destination')).resolves.toBeUndefined();
   });
 });
 

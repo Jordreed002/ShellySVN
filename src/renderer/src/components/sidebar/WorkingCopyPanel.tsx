@@ -25,10 +25,10 @@ interface WorkingCopyPanelProps {
 export function WorkingCopyPanel({ repoPath, info, status }: WorkingCopyPanelProps) {
   const location = useRouterState({ select: (s) => s.location });
   const pathname = location.pathname;
-  const localPath = (location.search as { localPath?: string })?.localPath;
+  const { localPath, dialog } = location.search as { localPath?: string; dialog?: string };
 
   const problems = status?.problems.total ?? 0;
-  const changesActive = pathname.startsWith('/files');
+  const changesActive = pathname.startsWith('/files') && dialog === 'changes';
   const historyActive = pathname.startsWith('/history');
   const repositoryActive = pathname.startsWith('/repo-browser') && localPath === repoPath;
 
@@ -51,10 +51,10 @@ export function WorkingCopyPanel({ repoPath, info, status }: WorkingCopyPanelPro
       <li>
         <Link
           to="/files"
-          search={{ path: repoPath }}
+          search={{ path: repoPath, dialog: 'changes' }}
           className={item(changesActive)}
           aria-current={changesActive ? 'page' : undefined}
-          title="Inspect, review and commit local changes — svn status"
+          title="Review local changes"
         >
           <FileDiff className={icon} aria-hidden="true" />
           <span className="flex-1 truncate">Changes</span>
@@ -102,7 +102,10 @@ export function WorkingCopyPanel({ repoPath, info, status }: WorkingCopyPanelPro
             className={item(false)}
             title={status?.problems.summary}
           >
-            <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0 text-svn-conflict" aria-hidden="true" />
+            <AlertTriangle
+              className="h-3.5 w-3.5 flex-shrink-0 text-svn-conflict"
+              aria-hidden="true"
+            />
             <span className="flex-1 truncate">Problems</span>
             <span className="font-mono text-11 tabular-nums text-svn-conflict">{problems}</span>
           </Link>

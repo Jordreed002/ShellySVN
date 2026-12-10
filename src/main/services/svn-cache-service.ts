@@ -65,17 +65,12 @@ function pathsOverlap(left: string, right: string): boolean {
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
 
-function serializedSize(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), 'utf8');
-}
-
 function entrySerializedSize(entry: Omit<SvnCacheEntry, 'sizeBytes'>): number {
-  let sizeBytes = 0;
-  let nextSize = serializedSize({ ...entry, sizeBytes });
-  while (nextSize !== sizeBytes) {
-    sizeBytes = nextSize;
-    nextSize = serializedSize({ ...entry, sizeBytes });
-  }
+  // All subsequent size changes come from the digits of sizeBytes itself.
+  const baseSize = Buffer.byteLength(JSON.stringify({ ...entry, sizeBytes: 0 }), 'utf8') - 1;
+  let sizeBytes = baseSize + 1;
+  while (sizeBytes !== baseSize + String(sizeBytes).length)
+    sizeBytes = baseSize + String(sizeBytes).length;
   return sizeBytes;
 }
 
@@ -152,7 +147,7 @@ export class SvnCacheService {
       }
 
       cached.lastAccessedAt = this.now();
-      await this.persist();
+      if (changed) await this.persist();
       return cached as SvnCacheEntry<T>;
     });
   }
@@ -241,20 +236,34 @@ export class SvnCacheService {
   }
 
   clearPath(path: string, clearedAt = this.now()): Promise<void> {
+    return this.clearPaths([path], clearedAt);
+  }
+
+  clearPaths(paths: string[], clearedAt = this.now()): Promise<void> {
+    if (paths.length === 0) return Promise.resolve();
     return this.withLock(async () => {
       await this.ensureConfigured();
-      const normalizedPath = normalizeCachePath(path);
-      this.pathClearedAt.delete(normalizedPath);
-      this.pathClearedAt.set(normalizedPath, clearedAt);
+      const normalizedPaths = new Set(paths.map(normalizeCachePath));
+      for (const path of normalizedPaths) {
+        const timestamp = Math.max(this.pathClearedAt.get(path) ?? 0, clearedAt);
+        this.pathClearedAt.delete(path);
+        this.pathClearedAt.set(path, timestamp);
+      }
       while (this.pathClearedAt.size > MAX_TOMBSTONES) {
-        const oldest = this.pathClearedAt.keys().next().value;
+        const oldest = this.pathClearedAt.entries().next().value;
         if (!oldest) break;
-        this.pathClearedAt.delete(oldest);
+        const [path, timestamp] = oldest;
+        // Reject older in-flight writes even after their path tombstone is evicted.
+        this.clearedAt = Math.max(this.clearedAt, timestamp);
+        this.pathClearedAt.delete(path);
       }
 
       for (const [id, entry] of this.entries) {
-        if (pathsOverlap(entry.path, normalizedPath)) {
-          this.entries.delete(id);
+        for (const path of normalizedPaths) {
+          if (pathsOverlap(entry.path, path)) {
+            this.entries.delete(id);
+            break;
+          }
         }
       }
       await this.persist();
@@ -332,8 +341,11 @@ export class SvnCacheService {
     }
     const next = await this.configurationProvider();
     if (this.configuration?.filePath === next.filePath) {
+      const budgetsChanged =
+        this.configuration.logBudgetBytes !== next.logBudgetBytes ||
+        this.configuration.offlineBudgetBytes !== next.offlineBudgetBytes;
       this.configuration = next;
-      if (this.evictToBudgets()) await this.persist();
+      if (budgetsChanged && this.evictToBudgets()) await this.persist();
       return;
     }
 

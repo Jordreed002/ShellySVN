@@ -161,7 +161,6 @@ describe('LogViewer', () => {
     await screen.findByText('r300');
     expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, false, {
       stopOnCopy: false,
-      strictNodeHistory: false,
       includeAllRevisionProperties: false,
       revisionProperties: [],
     });
@@ -174,7 +173,6 @@ describe('LogViewer', () => {
     await waitFor(() => {
       expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, true, {
         stopOnCopy: false,
-        strictNodeHistory: false,
         includeAllRevisionProperties: false,
         revisionProperties: [],
       });
@@ -203,7 +201,6 @@ describe('LogViewer', () => {
     await waitFor(() => {
       expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, false, {
         stopOnCopy: false,
-        strictNodeHistory: false,
         includeAllRevisionProperties: false,
         revisionProperties: ['review:status', 'build:id'],
       });

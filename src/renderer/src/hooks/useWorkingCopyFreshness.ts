@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { FsStatusResult, SvnChildCommitInfo } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import {
   buildMixedRevisionItems,
   deriveMixedRevisions,
@@ -183,9 +184,10 @@ export function useOutOfDateCommitGate(options: UseOutOfDateCommitGateOptions) {
 
       void (async () => {
         try {
-          const result = await window.api.svn.statusRemote(optionsRef.current.workingCopyPath, {
-            signal: controller.signal,
-          });
+          const result = await window.api.svn.statusRemote(
+            optionsRef.current.workingCopyPath,
+            svnReadCancellation(controller.signal)
+          );
           if (controller.signal.aborted) return;
           // A failed or unparsed read is not evidence of being up to date,
           // but it is also not evidence of being behind: fail open.

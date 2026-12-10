@@ -29,6 +29,7 @@ import {
 
 import { useSettings } from '@renderer/hooks/useSettings';
 import { useHomePath } from '@renderer/hooks/useHomePath';
+import { isInsideWorkingCopy } from '@renderer/features/files/excludedChildren';
 
 import {
   RAIL_ACTION_CLASS,
@@ -104,7 +105,11 @@ export function Sidebar({ collapsed = false, onToggleCollapse }: SidebarProps) {
   const navigate = useNavigate();
   const routerState = useRouterState();
 
-  const routeSearch = routerState.location.search as { path?: string; localPath?: string };
+  const routeSearch = routerState.location.search as {
+    path?: string;
+    localPath?: string;
+    dialog?: string;
+  };
   const currentPath = routeSearch?.path || '';
   // The repository browser names the checkout it is inside as `localPath`.
   const repoBrowserLocalPath = routeSearch?.localPath;
@@ -171,10 +176,10 @@ export function Sidebar({ collapsed = false, onToggleCollapse }: SidebarProps) {
     (repoBrowserLocalPath && recentRepos.includes(repoBrowserLocalPath)
       ? repoBrowserLocalPath
       : undefined) ??
-    recentRepos.find((repo) => currentPath === repo || currentPath.startsWith(repo + '/'));
+    recentRepos.find((repo) => isInsideWorkingCopy(currentPath, repo));
 
   /* ── working-copy facts: one query feeds every row and the disk card ── */
-  const overview = useWorkingCopyOverview(recentRepos);
+  const overview = useWorkingCopyOverview(recentRepos, activeRepo);
 
   const filteredBookmarks = bookmarks.filter(
     (bookmark) => matchesSearch(bookmark.name) || matchesSearch(bookmark.path)
@@ -351,7 +356,8 @@ export function Sidebar({ collapsed = false, onToggleCollapse }: SidebarProps) {
   const activeStatus = activeRepo ? overview.get(activeRepo)?.status : undefined;
   const activeChanges = activeStatus?.changes ?? 0;
   const activeConflicts = activeStatus?.conflicts ?? 0;
-  const isActiveChangesView = Boolean(activeRepo) && pathname.startsWith('/files');
+  const isActiveChangesView =
+    Boolean(activeRepo) && pathname.startsWith('/files') && routeSearch.dialog === 'changes';
   const isActiveHistoryView = Boolean(activeRepo) && pathname.startsWith('/history');
   const isActiveRepositoryView =
     pathname.startsWith('/repo-browser') && Boolean(activeRepo) && repoBrowserLocalPath === activeRepo;
@@ -407,7 +413,7 @@ export function Sidebar({ collapsed = false, onToggleCollapse }: SidebarProps) {
               <div className="my-1 h-px w-6 bg-border" aria-hidden="true" />
               <Link
                 to="/files"
-                search={{ path: activeRepo }}
+                search={{ path: activeRepo, dialog: 'changes' }}
                 className={`rail-item ${isActiveChangesView ? 'rail-item-active' : ''}`}
                 title={`Changes in ${activeName}`}
                 aria-label={`Changes in ${activeName}`}
@@ -441,7 +447,7 @@ export function Sidebar({ collapsed = false, onToggleCollapse }: SidebarProps) {
               <RepoRailItem
                 key={repo}
                 repo={repo}
-                isActive={currentPath === repo || currentPath.startsWith(repo + '/')}
+                isActive={repo === activeRepo}
                 isPinned={isPinned(repo)}
                 status={overview.get(repo)?.status}
                 onOpen={(r) => void addRecentRepo(r)}

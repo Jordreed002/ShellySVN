@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowDownToLine, RefreshCw } from 'lucide-react';
 import type { SvnStatusEntry, SvnStatusResult } from '@shared/types';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import {
   sidebarOverview,
   sidebarStatusRemote,
@@ -109,12 +110,14 @@ export function WorkingCopyProblemsDialog({ path, onClose }: WorkingCopyProblems
   const [confirmRepositoryState, setConfirmRepositoryState] = useState(false);
   const localQuery = useQuery<SvnStatusResult>({
     queryKey: svnWorkingCopyProblems(path),
-    queryFn: ({ signal }) => window.api.svn.status(path, { signal }),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    queryFn: ({ signal }) => window.api.svn.status(path, svnReadCancellation(signal)),
     staleTime: 10_000,
   });
   const remoteQuery = useQuery<SvnStatusResult>({
     queryKey: svnWorkingCopyProblemsRemote(path),
-    queryFn: ({ signal }) => window.api.svn.statusRemote(path, { signal }),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    queryFn: ({ signal }) => window.api.svn.statusRemote(path, svnReadCancellation(signal)),
     staleTime: 10_000,
     retry: false,
   });

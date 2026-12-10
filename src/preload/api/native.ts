@@ -99,6 +99,7 @@ export function createFsApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): Ele
     getParent: (path) => invokeIpc('fs:getParent', path),
     getStatus: (path) => invokeIpc('fs:getStatus', path),
     getDeepStatus: (path) => invokeIpc('fs:getDeepStatus', path),
+    invalidateStatusSnapshot: (path) => invokeIpc('fs:invalidateStatusSnapshot', path),
     onDeepStatusProgress: (callback) => {
       const handler = (_: unknown, progress: unknown) =>
         callback(progress as Parameters<typeof callback>[0]);

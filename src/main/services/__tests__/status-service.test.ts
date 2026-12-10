@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 import { DEEP_STATUS_CACHE_TTL_MS, StatusService } from '../status-service';
 
 function statusResult(path: string) {
@@ -7,6 +8,21 @@ function statusResult(path: string) {
     directStatus: {},
     allEntries: [{ status: 'M' as const, fullPath: `${path}/file.txt` }],
   };
+}
+
+function storeStatus(
+  service: StatusService,
+  path: string,
+  filesystem = statusResult(path),
+  estimatedBytes = 1024
+) {
+  const workingCopy = { path, entries: [], revision: 0 };
+  service.setSnapshot(path, {
+    filesystem,
+    workingCopy,
+    summary: summarizeSvnStatus(workingCopy.entries),
+    estimatedBytes,
+  });
 }
 
 describe('StatusService', () => {
@@ -18,7 +34,7 @@ describe('StatusService', () => {
     const service = new StatusService();
     const result = statusResult('/repo');
 
-    service.setDeepStatus('/repo', result);
+    storeStatus(service, '/repo', result);
 
     expect(service.getDeepStatus('/repo')).toBe(result);
     expect(service.getStateForTests()).toMatchObject({
@@ -29,9 +45,9 @@ describe('StatusService', () => {
 
   it('invalidates overlapping cached paths', () => {
     const service = new StatusService();
-    service.setDeepStatus('/repo', statusResult('/repo'));
-    service.setDeepStatus('/repo/src', statusResult('/repo/src'));
-    service.setDeepStatus('/other', statusResult('/other'));
+    storeStatus(service, '/repo', statusResult('/repo'));
+    storeStatus(service, '/repo/src', statusResult('/repo/src'));
+    storeStatus(service, '/other', statusResult('/other'));
 
     service.invalidatePath('/repo/src/file.txt');
 
@@ -42,8 +58,8 @@ describe('StatusService', () => {
 
   it('does not invalidate sibling paths with common prefixes', () => {
     const service = new StatusService();
-    service.setDeepStatus('/repo', statusResult('/repo'));
-    service.setDeepStatus('/repo2', statusResult('/repo2'));
+    storeStatus(service, '/repo', statusResult('/repo'));
+    storeStatus(service, '/repo2', statusResult('/repo2'));
 
     service.invalidatePath('/repo/src/file.txt');
 
@@ -55,7 +71,7 @@ describe('StatusService', () => {
     const service = new StatusService();
     const result = statusResult('/repo');
 
-    service.setDeepStatus('/repo/', result);
+    storeStatus(service, '/repo/', result);
 
     expect(service.getDeepStatus('/repo')).toBe(result);
   });
@@ -65,7 +81,7 @@ describe('StatusService', () => {
     vi.setSystemTime(new Date('2026-05-22T00:00:00Z'));
 
     const service = new StatusService();
-    service.setDeepStatus('/repo', statusResult('/repo'));
+    storeStatus(service, '/repo', statusResult('/repo'));
 
     vi.setSystemTime(new Date(Date.now() + DEEP_STATUS_CACHE_TTL_MS + 1));
 
@@ -79,10 +95,10 @@ describe('StatusService', () => {
     const repoB = statusResult('/repo-b');
     const repoC = statusResult('/repo-c');
 
-    service.setDeepStatus('/repo-a', repoA);
-    service.setDeepStatus('/repo-b', repoB);
+    storeStatus(service, '/repo-a', repoA);
+    storeStatus(service, '/repo-b', repoB);
     expect(service.getDeepStatus('/repo-a')).toBe(repoA);
-    service.setDeepStatus('/repo-c', repoC);
+    storeStatus(service, '/repo-c', repoC);
 
     expect(service.getDeepStatus('/repo-a')).toBe(repoA);
     expect(service.getDeepStatus('/repo-b')).toBeNull();
@@ -91,6 +107,23 @@ describe('StatusService', () => {
       deepStatusCacheSize: 2,
       cachedPaths: ['/repo-a', '/repo-c'],
     });
+  });
+
+  it('evicts snapshots by estimated bytes and skips individually oversized snapshots', () => {
+    const service = new StatusService(10, 3000);
+    storeStatus(service, '/one', undefined, 1400);
+    storeStatus(service, '/two', undefined, 1400);
+    const retained = service.getSnapshot('/one');
+    storeStatus(service, '/three', undefined, 1400);
+    storeStatus(service, '/too-large', undefined, 4000);
+
+    expect(service.getSnapshot('/one')).toBe(retained);
+    expect(service.getSnapshot('/two')).toBeNull();
+    expect(service.getSnapshot('/three')).not.toBeNull();
+    expect(service.getSnapshot('/too-large')).toBeNull();
+    expect(service.getStateForTests()).toMatchObject({ cachedBytes: 2800 });
+    service.invalidatePath('/one/file.txt');
+    expect(service.getStateForTests()).toMatchObject({ cachedBytes: 1400 });
   });
 });
 
@@ -123,7 +156,7 @@ describe('StatusService — Windows path normalization', () => {
     const service = new StatusService();
     const result = statusResult('C:\\Repo');
 
-    service.setDeepStatus('C:\\Repo', result);
+    storeStatus(service, 'C:\\Repo', result);
 
     expect(service.getDeepStatus('c:\\repo')).toBe(result);
     expect(service.getDeepStatus('C:/Repo')).toBe(result);
@@ -133,15 +166,15 @@ describe('StatusService — Windows path normalization', () => {
 
   it('stores a single entry for case/separator variants of the same path', () => {
     const service = new StatusService();
-    service.setDeepStatus('C:\\Repo', statusResult('C:\\Repo'));
-    service.setDeepStatus('c:/repo', statusResult('c:/repo'));
+    storeStatus(service, 'C:\\Repo', statusResult('C:\\Repo'));
+    storeStatus(service, 'c:/repo', statusResult('c:/repo'));
 
     expect(service.getStateForTests()).toMatchObject({ deepStatusCacheSize: 1 });
   });
 
   it('invalidates case-insensitively across separators', () => {
     const service = new StatusService();
-    service.setDeepStatus('C:\\Repo', statusResult('C:\\Repo'));
+    storeStatus(service, 'C:\\Repo', statusResult('C:\\Repo'));
 
     service.invalidatePath('c:/repo/src/file.txt');
 
@@ -172,86 +205,9 @@ describe('StatusService — POSIX path-key normalization (platform boundary)', (
     const service = new StatusService();
     const result = statusResult('/Repo');
 
-    service.setDeepStatus('/Repo', result);
+    storeStatus(service, '/Repo', result);
 
     expect(service.getDeepStatus('/Repo')).toBe(result);
     expect(service.getDeepStatus('/repo')).toBeNull();
-  });
-});
-
-/*
- * Unicode case-collision enrichment (backlog item 29). Deep scans bypass
- * getWorkerFsStatus, so setDeepStatus enriches the cached result in place
- * with collisions found in a single pass over the scanned entry set.
- * Detection and reporting only — nothing is renamed.
- */
-describe('StatusService — unicode case-collision enrichment', () => {
-  const originalPlatform = process.platform;
-
-  afterEach(() => {
-    Object.defineProperty(process, 'platform', {
-      value: originalPlatform,
-      configurable: true,
-      writable: true,
-    });
-  });
-
-  it('enriches cached deep status in place with case collisions', () => {
-    Object.defineProperty(process, 'platform', {
-      value: 'darwin',
-      configurable: true,
-      writable: true,
-    });
-    const service = new StatusService();
-    const result = {
-      directStatus: {},
-      allEntries: [
-        { status: ' ' as const, fullPath: '/repo/Readme.md' },
-        { status: '!' as const, fullPath: '/repo/README.md' },
-      ],
-    };
-
-    service.setDeepStatus('/repo', result);
-
-    expect(result.unicodeWarnings).toEqual({
-      normalizationMismatches: [],
-      caseCollisions: [{ pathA: '/repo/Readme.md', pathB: '/repo/README.md' }],
-    });
-    expect(service.getDeepStatus('/repo')).toBe(result);
-  });
-
-  it('adds no unicodeWarnings field when there is nothing to report', () => {
-    Object.defineProperty(process, 'platform', {
-      value: 'darwin',
-      configurable: true,
-      writable: true,
-    });
-    const service = new StatusService();
-    const result = statusResult('/repo');
-
-    service.setDeepStatus('/repo', result);
-
-    expect(result.unicodeWarnings).toBeUndefined();
-    expect('unicodeWarnings' in result).toBe(false);
-  });
-
-  it('skips collision detection on case-sensitive platforms', () => {
-    Object.defineProperty(process, 'platform', {
-      value: 'linux',
-      configurable: true,
-      writable: true,
-    });
-    const service = new StatusService();
-    const result = {
-      directStatus: {},
-      allEntries: [
-        { status: ' ' as const, fullPath: '/repo/Readme.md' },
-        { status: ' ' as const, fullPath: '/repo/README.md' },
-      ],
-    };
-
-    service.setDeepStatus('/repo', result);
-
-    expect('unicodeWarnings' in result).toBe(false);
   });
 });

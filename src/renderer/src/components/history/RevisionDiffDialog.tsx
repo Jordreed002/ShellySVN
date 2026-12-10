@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitCompare, RotateCcw } from 'lucide-react';
 import type { SvnDiffResult } from '@shared/types';
-import { withIpcTimeout } from '@renderer/lib/queryTimeout';
+import { svnReadCancellation, withIpcTimeout } from '@renderer/lib/queryTimeout';
 import { DialogBase } from '@renderer/components/ui/DialogBase';
 import { VirtualizedDiffViewer } from '@renderer/components/ui/VirtualizedDiffViewer';
 import { DiffWizard } from '@renderer/components/ui/DiffWizard';
@@ -42,7 +42,7 @@ export function RevisionDiffDialog({ isOpen, onClose, path, revision }: Revision
     setDiff(null);
 
     withIpcTimeout(
-      () => window.api.svn.diff(path, String(revision)),
+      (signal) => window.api.svn.diff(path, String(revision), svnReadCancellation(signal)),
       undefined,
       'svn:diff'
     )

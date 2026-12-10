@@ -7,6 +7,7 @@ import {
   svnToolchainAvailable,
 } from '../helpers/svn-fixture';
 import { AppPage } from '../page-objects/AppPage';
+import type { AppSettings, ElectronAPI } from '../../packages/shared/src/types';
 
 /**
  * File Operations E2E Tests
@@ -57,6 +58,36 @@ test.describe('File Operations - File Explorer', () => {
     // Should show some content (files or empty state)
     expect(content).toBeDefined();
     expect(content!.length).toBeGreaterThan(0);
+  });
+
+  test('working copy Changes lists nested SVN modifications', async ({ electronApp, page }) => {
+    test.skip(!svnToolchainAvailable, 'SVN toolchain is unavailable');
+    const fixture = createWorkingCopy({
+      files: { 'nested/notes.txt': 'original\n' },
+      modifyAfterCheckout: { 'nested/notes.txt': 'edited locally\n' },
+    });
+    try {
+      await page.evaluate(async (path) => {
+        const { store } = (window as unknown as { api: ElectronAPI }).api;
+        const settings = await store.get<AppSettings>('settings');
+        await store.set('settings', { ...settings, recentRepositories: [path] });
+      }, fixture.wc);
+      await openWorkingCopyInApp(electronApp, page, fixture.wc, 'Changes fixture');
+
+      const changes = page.getByRole('link', { name: 'Changes', exact: true });
+      await changes.click();
+      const dialog = page.getByRole('dialog', { name: 'Check for modifications' });
+      await expect(
+        dialog.getByRole('row', { name: /nested\/notes\.txt, local status M/ })
+      ).toBeVisible();
+      await dialog.getByRole('button', { name: 'Close dialog' }).click();
+      await expect(dialog).toBeHidden();
+      await changes.click();
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Close dialog' }).click();
+    } finally {
+      fixture.dispose();
+    }
   });
 });
 
@@ -160,15 +191,19 @@ test.describe('File Operations - Delete Files', () => {
   });
 
   test('delete confirmation dialog appears', async ({ electronApp, page }) => {
-    test.skip(!svnToolchainAvailable, 'requires the local svn/svnadmin toolchain (file:// fixture)');
+    test.skip(
+      !svnToolchainAvailable,
+      'requires the local svn/svnadmin toolchain (file:// fixture)'
+    );
 
     // The delete confirmation is a native dialog (`dialog:confirm` IPC), not a
     // DOM modal. Mock the handler so it records the prompt and cancels, then
     // verify the cancellation left the file untouched on disk.
     await electronApp.evaluate(({ ipcMain }) => {
       const confirmations: Array<{ message?: string; detail?: string }> = [];
-      (globalThis as typeof globalThis & { __deleteConfirmations: typeof confirmations })
-        .__deleteConfirmations = confirmations;
+      (
+        globalThis as typeof globalThis & { __deleteConfirmations: typeof confirmations }
+      ).__deleteConfirmations = confirmations;
       ipcMain.removeHandler('dialog:confirm');
       ipcMain.handle('dialog:confirm', (_event, options: { message?: string }) => {
         confirmations.push(options);
@@ -239,7 +274,10 @@ test.describe('File Operations - Lock/Unlock', () => {
   });
 
   test('lock management dialog can be opened', async ({ electronApp, page }) => {
-    test.skip(!svnToolchainAvailable, 'requires the local svn/svnadmin toolchain (file:// fixture)');
+    test.skip(
+      !svnToolchainAvailable,
+      'requires the local svn/svnadmin toolchain (file:// fixture)'
+    );
 
     const fixture = createWorkingCopy();
     try {
@@ -411,7 +449,10 @@ test.describe('File Operations - Properties', () => {
   });
 
   test('properties dialog can be accessed', async ({ electronApp, page }) => {
-    test.skip(!svnToolchainAvailable, 'requires the local svn/svnadmin toolchain (file:// fixture)');
+    test.skip(
+      !svnToolchainAvailable,
+      'requires the local svn/svnadmin toolchain (file:// fixture)'
+    );
 
     const fixture = createWorkingCopy();
     try {

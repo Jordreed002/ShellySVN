@@ -278,6 +278,7 @@
     "src/renderer/src/hooks/useIncrementalStatus.ts",
     "src/renderer/src/hooks/useIssueTrackerConfig.ts",
     "src/renderer/src/hooks/useLazyTreeLoader.ts",
+    "src/renderer/src/hooks/useLocalStatusSnapshot.ts",
     "src/renderer/src/hooks/useLogCache.ts",
     "src/renderer/src/hooks/useOfflineCache.ts",
     "src/renderer/src/hooks/usePerformanceMonitor.ts",
@@ -401,7 +402,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 688
+          "line": 694
         }
       ]
     },
@@ -461,7 +462,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 293
+          "line": 294
         }
       ]
     },
@@ -561,7 +562,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 702
+          "line": 690
         }
       ]
     },
@@ -602,16 +603,6 @@
         {
           "file": "src/renderer/src/components/ui/ProgressIndicator.tsx",
           "line": 286
-        }
-      ]
-    },
-    {
-      "key": "0.lazycounts.pending.lazycounts.resolved",
-      "text": "0 && lazyCounts.pending && lazyCounts.resolved",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/features/repo-browser/hooks/useAffectedCounts.ts",
-          "line": 113
         }
       ]
     },
@@ -837,7 +828,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 460
+          "line": 454
         }
       ]
     },
@@ -867,7 +858,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 461
+          "line": 455
         }
       ]
     },
@@ -887,7 +878,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 458
+          "line": 452
         }
       ]
     },
@@ -917,7 +908,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 459
+          "line": 453
         }
       ]
     },
@@ -1107,7 +1098,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 234
+          "line": 237
         }
       ]
     },
@@ -1365,15 +1356,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 470
+          "line": 476
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 471
+          "line": 477
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 515
+          "line": 521
         }
       ]
     },
@@ -1383,7 +1374,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 514
+          "line": 520
         }
       ]
     },
@@ -1393,7 +1384,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 609
+          "line": 610
         }
       ]
     },
@@ -1413,7 +1404,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 445
+          "line": 469
         }
       ]
     },
@@ -1629,7 +1620,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1269
+          "line": 1270
         }
       ]
     },
@@ -1653,7 +1644,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 313
+          "line": 314
         }
       ]
     },
@@ -1673,7 +1664,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 143
+          "line": 144
         }
       ]
     },
@@ -1693,7 +1684,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 607
+          "line": 608
         }
       ]
     },
@@ -1713,7 +1704,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 210
+          "line": 211
         }
       ]
     },
@@ -1723,7 +1714,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1115
+          "line": 1116
         }
       ]
     },
@@ -1753,7 +1744,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1311
+          "line": 1312
         }
       ]
     },
@@ -1833,7 +1824,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 336
+          "line": 338
         }
       ]
     },
@@ -1931,7 +1922,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 428
+          "line": 452
         }
       ]
     },
@@ -2247,7 +2238,7 @@
         },
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 661
+          "line": 685
         },
         {
           "file": "src/renderer/src/components/ui/AddRepoModal.tsx",
@@ -2279,7 +2270,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 563
+          "line": 587
         },
         {
           "file": "src/renderer/src/components/ui/AddRepoModal.tsx",
@@ -2349,7 +2340,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 256
+          "line": 257
         }
       ]
     },
@@ -2369,7 +2360,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 231
+          "line": 232
         }
       ]
     },
@@ -2434,6 +2425,16 @@
       ]
     },
     {
+      "key": "await.window.api.svncache.get",
+      "text": "(await window.api.svnCache?.get",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/hooks/useLocalStatusSnapshot.ts",
+          "line": 7
+        }
+      ]
+    },
+    {
       "key": "b.1.a.1.a.0.localecompare.b.0.const.boundedprefixcounts.record",
       "text": "b[1] - a[1] || a[0].localeCompare(b[0]) ); const boundedPrefixCounts: Record",
       "occurrences": [
@@ -2449,7 +2450,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 461
+          "line": 462
         }
       ]
     },
@@ -2571,7 +2572,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 248
+          "line": 274
         }
       ]
     },
@@ -2709,7 +2710,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 797
+          "line": 798
         }
       ]
     },
@@ -2837,7 +2838,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1627
+          "line": 1628
         }
       ]
     },
@@ -2901,11 +2902,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 700
+          "line": 706
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 701
+          "line": 707
         }
       ]
     },
@@ -2915,7 +2916,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 691
+          "line": 697
         }
       ]
     },
@@ -2979,7 +2980,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 502
+          "line": 503
         }
       ]
     },
@@ -3033,7 +3034,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 634
+          "line": 622
         }
       ]
     },
@@ -3311,7 +3312,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 250
+          "line": 251
         }
       ]
     },
@@ -3331,7 +3332,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 395
+          "line": 389
         }
       ]
     },
@@ -3401,7 +3402,7 @@
         },
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 252
+          "line": 255
         },
         {
           "file": "src/renderer/src/components/settings/AddProviderDialog.tsx",
@@ -3461,7 +3462,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1691
+          "line": 1692
         },
         {
           "file": "src/renderer/src/components/ui/CommitTemplateManager.tsx",
@@ -3561,7 +3562,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 453
+          "line": 455
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/BlameView.tsx",
@@ -3637,7 +3638,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1210
+          "line": 1211
         }
       ]
     },
@@ -3647,7 +3648,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1690
+          "line": 1691
         }
       ]
     },
@@ -3717,7 +3718,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 374
+          "line": 403
         }
       ]
     },
@@ -3757,7 +3758,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 41
+          "line": 45
         }
       ]
     },
@@ -3777,7 +3778,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 45
+          "line": 49
         }
       ]
     },
@@ -3797,7 +3798,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 43
+          "line": 47
         }
       ]
     },
@@ -3887,7 +3888,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/files/fileStatus.ts",
-          "line": 71
+          "line": 78
         }
       ]
     },
@@ -3907,15 +3908,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 539
+          "line": 540
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 563
+          "line": 564
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 577
+          "line": 578
         }
       ]
     },
@@ -3925,11 +3926,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 611
+          "line": 612
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1446
+          "line": 1447
         }
       ]
     },
@@ -3999,7 +4000,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 187
+          "line": 213
         }
       ]
     },
@@ -4039,7 +4040,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 222
+          "line": 248
         }
       ]
     },
@@ -4299,7 +4300,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1476
+          "line": 1518
         }
       ]
     },
@@ -4319,7 +4320,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1484
+          "line": 1526
         }
       ]
     },
@@ -4449,7 +4450,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 883
+          "line": 871
         }
       ]
     },
@@ -4459,7 +4460,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1820
+          "line": 1890
         },
         {
           "file": "src/renderer/src/components/history/LogFilterBar.tsx",
@@ -4471,7 +4472,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 560
+          "line": 561
         },
         {
           "file": "src/renderer/src/features/ai-review-center/AiReviewCenter.tsx",
@@ -4533,7 +4534,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 531
+          "line": 519
         }
       ]
     },
@@ -4543,7 +4544,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 530
+          "line": 518
         }
       ]
     },
@@ -4553,11 +4554,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 382
+          "line": 406
         },
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 383
+          "line": 407
         }
       ]
     },
@@ -4693,7 +4694,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1817
+          "line": 1887
         }
       ]
     },
@@ -4723,7 +4724,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1636
+          "line": 1637
         }
       ]
     },
@@ -4783,7 +4784,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 71
+          "line": 72
         }
       ]
     },
@@ -4805,7 +4806,7 @@
         },
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 670
+          "line": 694
         },
         {
           "file": "src/renderer/src/components/ui/CommitTemplateManager.tsx",
@@ -4813,7 +4814,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 382
+          "line": 385
         },
         {
           "file": "src/renderer/src/components/ui/DiskUsagePanel.tsx",
@@ -4837,7 +4838,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 469
+          "line": 471
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/ProblemsDialog.tsx",
@@ -4879,7 +4880,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 521
+          "line": 522
         }
       ]
     },
@@ -4911,7 +4912,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 501
+          "line": 502
         }
       ]
     },
@@ -4991,7 +4992,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 624
+          "line": 612
         }
       ]
     },
@@ -5001,7 +5002,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 574
+          "line": 562
         }
       ]
     },
@@ -5161,7 +5162,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 375
+          "line": 399
         }
       ]
     },
@@ -5221,7 +5222,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1789
+          "line": 1859
         },
         {
           "file": "src/renderer/src/components/tutorial/CommitUpdateStep.tsx",
@@ -5263,7 +5264,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 482
+          "line": 483
         }
       ]
     },
@@ -5293,7 +5294,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 529
+          "line": 530
         }
       ]
     },
@@ -5303,7 +5304,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 244
+          "line": 245
         }
       ]
     },
@@ -5313,7 +5314,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1232
+          "line": 1233
         },
         {
           "file": "src/renderer/src/components/ui/PropertiesDialog.tsx",
@@ -5335,7 +5336,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 698
+          "line": 699
         }
       ]
     },
@@ -5345,7 +5346,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 839
+          "line": 840
         }
       ]
     },
@@ -5385,7 +5386,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 974
+          "line": 975
         }
       ]
     },
@@ -5405,7 +5406,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1786
+          "line": 1856
         }
       ]
     },
@@ -5435,7 +5436,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 519
+          "line": 520
         }
       ]
     },
@@ -5445,7 +5446,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1715
+          "line": 1716
         }
       ]
     },
@@ -5689,7 +5690,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1254
+          "line": 1255
         }
       ]
     },
@@ -5839,7 +5840,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 604
+          "line": 628
         },
         {
           "file": "src/renderer/src/components/settings/SettingsPanels.tsx",
@@ -5913,7 +5914,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 153
+          "line": 154
         }
       ]
     },
@@ -5983,7 +5984,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 118
+          "line": 119
         }
       ]
     },
@@ -6003,7 +6004,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 108
+          "line": 109
         }
       ]
     },
@@ -6062,6 +6063,16 @@
       ]
     },
     {
+      "key": "const.explorer",
+      "text": "); const explorer = (",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/FileExplorer.tsx",
+          "line": 1606
+        }
+      ]
+    },
+    {
       "key": "const.exportnotice.setexportnotice.usestate",
       "text": "([]); const [exportNotice, setExportNotice] = useState",
       "occurrences": [
@@ -6077,7 +6088,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 152
+          "line": 153
         }
       ]
     },
@@ -6147,7 +6158,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 158
+          "line": 159
         }
       ]
     },
@@ -6207,7 +6218,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 155
+          "line": 156
         }
       ]
     },
@@ -6437,7 +6448,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 90
+          "line": 91
         }
       ]
     },
@@ -6457,7 +6468,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useSvnActions.ts",
-          "line": 707
+          "line": 682
         }
       ]
     },
@@ -6517,7 +6528,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 154
+          "line": 155
         }
       ]
     },
@@ -6567,7 +6578,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 259
+          "line": 260
         }
       ]
     },
@@ -6621,7 +6632,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 502
+          "line": 503
         }
       ]
     },
@@ -6631,7 +6642,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 618
+          "line": 606
         }
       ]
     },
@@ -6661,7 +6672,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 631
+          "line": 655
         }
       ]
     },
@@ -6705,7 +6716,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1811
+          "line": 1881
         }
       ]
     },
@@ -6715,11 +6726,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 232
+          "line": 240
         },
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 233
+          "line": 241
         }
       ]
     },
@@ -6789,7 +6800,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1806
+          "line": 1876
         }
       ]
     },
@@ -6824,12 +6835,22 @@
       ]
     },
     {
+      "key": "could.not.load.svn.details.for.this.folder",
+      "text": "Could not load SVN details for this folder.",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/FileExplorer.tsx",
+          "line": 1726
+        }
+      ]
+    },
+    {
       "key": "could.not.resolve.the.working.copy.problem",
       "text": "Could not resolve the working-copy problem",
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 272
+          "line": 275
         }
       ]
     },
@@ -6909,7 +6930,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 615
+          "line": 621
         }
       ]
     },
@@ -7039,7 +7060,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 569
+          "line": 593
         }
       ]
     },
@@ -7407,7 +7428,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 257
+          "line": 258
         }
       ]
     },
@@ -7495,7 +7516,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 146
+          "line": 147
         }
       ]
     },
@@ -7565,7 +7586,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 47
+          "line": 51
         }
       ]
     },
@@ -7595,7 +7616,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 85
+          "line": 86
         }
       ]
     },
@@ -7615,7 +7636,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 86
+          "line": 87
         }
       ]
     },
@@ -7723,7 +7744,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 610
+          "line": 611
         }
       ]
     },
@@ -7733,7 +7754,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 299
+          "line": 302
         }
       ]
     },
@@ -7761,7 +7782,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 451
+          "line": 445
         },
         {
           "file": "src/renderer/src/components/ui/MergeWizard.tsx",
@@ -7789,7 +7810,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 644
+          "line": 645
         }
       ]
     },
@@ -7897,7 +7918,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 276
+          "line": 391
         }
       ]
     },
@@ -7917,7 +7938,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 350
+          "line": 353
         }
       ]
     },
@@ -8031,7 +8052,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 249
+          "line": 252
         }
       ]
     },
@@ -8121,7 +8142,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1795
+          "line": 1865
         }
       ]
     },
@@ -8171,7 +8192,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 904
+          "line": 910
         }
       ]
     },
@@ -8313,7 +8334,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 105
+          "line": 106
         }
       ]
     },
@@ -8491,7 +8512,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 332
+          "line": 333
         },
         {
           "file": "src/renderer/src/components/ui/BranchTagDialog.tsx",
@@ -8499,7 +8520,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 310
+          "line": 312
         },
         {
           "file": "src/renderer/src/components/ui/CheckoutDialog.tsx",
@@ -8507,7 +8528,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 521
+          "line": 522
         },
         {
           "file": "src/renderer/src/components/ui/CreatePatchDialog.tsx",
@@ -8539,7 +8560,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 573
+          "line": 574
         },
         {
           "file": "src/renderer/src/components/ui/ShelfManagerDialog.tsx",
@@ -8673,7 +8694,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1151
+          "line": 1152
         }
       ]
     },
@@ -8909,7 +8930,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 933
+          "line": 934
         }
       ]
     },
@@ -8949,7 +8970,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 961
+          "line": 949
         }
       ]
     },
@@ -9077,7 +9098,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 451
+          "line": 475
         }
       ]
     },
@@ -9191,7 +9212,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 85
+          "line": 86
         }
       ]
     },
@@ -9211,7 +9232,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/repo-browser/hooks/useRepoLog.ts",
-          "line": 196
+          "line": 197
         }
       ]
     },
@@ -9241,15 +9262,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 245
+          "line": 246
         },
         {
           "file": "src/renderer/src/components/ui/FilePreview.tsx",
           "line": 492
-        },
-        {
-          "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 259
         },
         {
           "file": "src/renderer/src/components/ui/TagWizard.tsx",
@@ -9268,6 +9285,16 @@
         {
           "file": "src/renderer/src/components/ui/ShelveDialog.tsx",
           "line": 109
+        }
+      ]
+    },
+    {
+      "key": "error.data",
+      "text": ") : error && !data ? (",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/ui/ModificationsView.tsx",
+          "line": 285
         }
       ]
     },
@@ -9365,7 +9392,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 280
+          "line": 281
         }
       ]
     },
@@ -9395,7 +9422,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1273
+          "line": 1274
         }
       ]
     },
@@ -9789,7 +9816,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 612
+          "line": 613
         },
         {
           "file": "src/renderer/src/components/ui/ExportDialog.tsx",
@@ -9843,7 +9870,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 247
+          "line": 248
         }
       ]
     },
@@ -9867,7 +9894,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 231
+          "line": 232
         }
       ]
     },
@@ -9887,7 +9914,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 684
+          "line": 672
         }
       ]
     },
@@ -9897,7 +9924,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 272
+          "line": 387
         }
       ]
     },
@@ -9932,12 +9959,12 @@
       ]
     },
     {
-      "key": "fetching.files.and.svn.status",
-      "text": "Fetching files and SVN status.",
+      "key": "fetching.files",
+      "text": "Fetching files.",
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1498
+          "line": 1540
         }
       ]
     },
@@ -9971,7 +9998,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 422
+          "line": 439
         }
       ]
     },
@@ -10085,15 +10112,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 390
+          "line": 396
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 391
+          "line": 397
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 548
+          "line": 554
         }
       ]
     },
@@ -10189,7 +10216,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 572
+          "line": 573
         }
       ]
     },
@@ -10253,7 +10280,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 605
+          "line": 606
         }
       ]
     },
@@ -10263,7 +10290,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 597
+          "line": 598
         }
       ]
     },
@@ -10273,7 +10300,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 213
+          "line": 239
         }
       ]
     },
@@ -10283,19 +10310,19 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 461
+          "line": 467
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 462
+          "line": 468
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 587
+          "line": 593
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 588
+          "line": 594
         }
       ]
     },
@@ -10305,11 +10332,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 275
+          "line": 276
         },
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 271
+          "line": 297
         }
       ]
     },
@@ -10319,7 +10346,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 669
+          "line": 670
         }
       ]
     },
@@ -10329,7 +10356,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 247
+          "line": 248
         }
       ]
     },
@@ -10497,7 +10524,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 303
+          "line": 307
         }
       ]
     },
@@ -10507,7 +10534,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 223
+          "line": 225
         }
       ]
     },
@@ -10703,7 +10730,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useWorkingCopyFreshness.ts",
-          "line": 72
+          "line": 73
         }
       ]
     },
@@ -10775,7 +10802,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 117
+          "line": 122
         }
       ]
     },
@@ -10795,7 +10822,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 562
+          "line": 550
         }
       ]
     },
@@ -10859,7 +10886,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 526
+          "line": 532
         }
       ]
     },
@@ -10937,7 +10964,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 189
+          "line": 190
         }
       ]
     },
@@ -10981,7 +11008,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1182
+          "line": 1183
         }
       ]
     },
@@ -10991,7 +11018,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 205
+          "line": 206
         }
       ]
     },
@@ -11011,7 +11038,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 208
+          "line": 211
         }
       ]
     },
@@ -11021,7 +11048,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 249
+          "line": 275
         }
       ]
     },
@@ -11113,7 +11140,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 590
+          "line": 591
         }
       ]
     },
@@ -11123,7 +11150,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 589
+          "line": 590
         }
       ]
     },
@@ -11191,7 +11218,7 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 430
+          "line": 436
         },
         {
           "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
@@ -11199,11 +11226,11 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1072
+          "line": 1073
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 466
+          "line": 460
         }
       ]
     },
@@ -11233,7 +11260,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 578
+          "line": 579
         }
       ]
     },
@@ -11247,15 +11274,15 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 381
+          "line": 387
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 382
+          "line": 388
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 534
+          "line": 540
         }
       ]
     },
@@ -11405,7 +11432,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/repo-browser/hooks/useWorkingCopyForPath.ts",
-          "line": 311
+          "line": 313
         }
       ]
     },
@@ -11415,7 +11442,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 128
+          "line": 132
         }
       ]
     },
@@ -11881,7 +11908,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1285
+          "line": 1286
         }
       ]
     },
@@ -11891,7 +11918,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 959
+          "line": 960
         }
       ]
     },
@@ -11901,7 +11928,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1069
+          "line": 1070
         }
       ]
     },
@@ -11912,16 +11939,6 @@
         {
           "file": "src/renderer/src/features/repo-browser/components/RemoteOpDialog.tsx",
           "line": 282
-        }
-      ]
-    },
-    {
-      "key": "inspect.review.and.commit.local.changes.svn.status",
-      "text": "Inspect, review and commit local changes — svn status",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
-          "line": 57
         }
       ]
     },
@@ -12085,7 +12102,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 878
+          "line": 879
         }
       ]
     },
@@ -12095,7 +12112,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 295
+          "line": 299
         }
       ]
     },
@@ -12105,7 +12122,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 931
+          "line": 932
         }
       ]
     },
@@ -12115,7 +12132,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 890
+          "line": 891
         }
       ]
     },
@@ -12135,15 +12152,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 359
+          "line": 360
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1505
+          "line": 1506
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1154
+          "line": 1142
         }
       ]
     },
@@ -12153,7 +12170,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 905
+          "line": 906
         }
       ]
     },
@@ -12185,7 +12202,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1504
+          "line": 1505
         }
       ]
     },
@@ -12195,11 +12212,21 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 255
+          "line": 256
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 863
+          "line": 851
+        }
+      ]
+    },
+    {
+      "key": "item.path.const.unloadedpaths.new.set",
+      "text": "item.path); const unloadedPaths = new Set",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/features/repo-browser/lib/remoteOps.ts",
+          "line": 187
         }
       ]
     },
@@ -12309,7 +12336,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 395
+          "line": 397
         }
       ]
     },
@@ -12447,7 +12474,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 242
+          "line": 244
         }
       ]
     },
@@ -12663,7 +12690,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 253
+          "line": 254
         }
       ]
     },
@@ -12711,7 +12738,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 901
+          "line": 902
         }
       ]
     },
@@ -12745,7 +12772,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1956
+          "line": 2026
         }
       ]
     },
@@ -12897,7 +12924,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1497
+          "line": 1539
         }
       ]
     },
@@ -12917,7 +12944,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 668
+          "line": 669
         }
       ]
     },
@@ -12927,7 +12954,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 662
+          "line": 663
         }
       ]
     },
@@ -13127,7 +13154,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 246
+          "line": 272
         },
         {
           "file": "src/renderer/src/components/ui/Toolbar.tsx",
@@ -13223,7 +13250,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 286
+          "line": 289
         }
       ]
     },
@@ -13273,7 +13300,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 323
+          "line": 326
         }
       ]
     },
@@ -13283,7 +13310,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 399
+          "line": 428
         }
       ]
     },
@@ -13347,7 +13374,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 456
+          "line": 450
         }
       ]
     },
@@ -13403,7 +13430,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1026
+          "line": 1014
         }
       ]
     },
@@ -13423,7 +13450,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1409
+          "line": 1410
         }
       ]
     },
@@ -13443,7 +13470,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1421
+          "line": 1431
         }
       ]
     },
@@ -13517,7 +13544,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 881
+          "line": 887
         }
       ]
     },
@@ -13527,7 +13554,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1023
+          "line": 1024
         }
       ]
     },
@@ -13537,7 +13564,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 606
+          "line": 612
         }
       ]
     },
@@ -13625,7 +13652,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 131
+          "line": 132
         }
       ]
     },
@@ -13635,7 +13662,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 331
+          "line": 334
         }
       ]
     },
@@ -13715,7 +13742,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 412
+          "line": 413
         },
         {
           "file": "src/renderer/src/components/settings/ExternalToolsSettings.tsx",
@@ -13737,7 +13764,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 503
+          "line": 504
         }
       ]
     },
@@ -13757,7 +13784,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 503
+          "line": 504
         }
       ]
     },
@@ -13857,11 +13884,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 258
+          "line": 259
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 851
+          "line": 839
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/ShelfDialog.tsx",
@@ -13875,7 +13902,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 704
+          "line": 705
         }
       ]
     },
@@ -13989,7 +14016,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 854
+          "line": 855
         }
       ]
     },
@@ -14023,7 +14050,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 270
+          "line": 272
         }
       ]
     },
@@ -14091,7 +14118,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 608
+          "line": 609
         },
         {
           "file": "src/renderer/src/components/ui/EnhancedDiffViewer.tsx",
@@ -14177,7 +14204,7 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 607
+          "line": 613
         },
         {
           "file": "src/renderer/src/components/ui/ShelfManagerDialog.tsx",
@@ -14191,7 +14218,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 326
+          "line": 334
         }
       ]
     },
@@ -14221,7 +14248,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 77
+          "line": 76
         }
       ]
     },
@@ -14349,7 +14376,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 184
+          "line": 187
         },
         {
           "file": "src/renderer/src/components/home/HomeSections.tsx",
@@ -14447,7 +14474,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 959
+          "line": 965
         }
       ]
     },
@@ -14457,7 +14484,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 614
+          "line": 620
         }
       ]
     },
@@ -14467,7 +14494,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 119
+          "line": 120
         }
       ]
     },
@@ -14478,16 +14505,6 @@
         {
           "file": "src/renderer/src/hooks/useLazyTreeLoader.ts",
           "line": 197
-        }
-      ]
-    },
-    {
-      "key": "new.map.replace.local.only.problem.counts.with.remote.aware.counts.as.probes.resolve.export.function.reconcileoverviewproblems.paths.string.overview.readonlymap",
-      "text": "= new Map(); /** Replace local-only problem counts with remote-aware counts as probes resolve. */ export function reconcileOverviewProblems( paths: string[], overview: ReadonlyMap",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 221
         }
       ]
     },
@@ -14535,7 +14552,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 165
+          "line": 166
         }
       ]
     },
@@ -14565,7 +14582,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 166
+          "line": 167
         }
       ]
     },
@@ -14616,16 +14633,6 @@
         {
           "file": "src/renderer/src/components/files/useFileExplorerSelection.ts",
           "line": 15
-        }
-      ]
-    },
-    {
-      "key": "new.set.i.x.as.svnstatuschar.problems.rail.wording.per.problem.kind.with.subversions.status.letter.where.one.exists.the.house.rule.is.to.show.the.word.and.the.code.together.the.letter.is.bracketed.because.this.is.a.prose.sub.line.not.a.pill.bare.1.conflicted.c.reads.as.a.sentence.that.got.cut.off.where.1.conflicted.c.reads.as.the.code.it.is.const.problem.word.record",
-      "text": "= new Set([' ', '?', 'I', 'X'] as SvnStatusChar[]); /* ── problems ────────────────────────────────────────────────────────────── */ /** * Rail wording per problem kind, with Subversion's status letter where one * exists — the house rule is to show the word and the code together. * * The letter is bracketed because this is a prose sub-line, not a pill: bare * `1 conflicted C` reads as a sentence that got cut off, where `1 conflicted (C)` * reads as the code it is. */ const PROBLEM_WORD: Record",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 54
         }
       ]
     },
@@ -14743,7 +14750,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1044
+          "line": 1032
         },
         {
           "file": "src/renderer/src/components/ui/MergeWizard.tsx",
@@ -14831,7 +14838,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 193
+          "line": 194
         }
       ]
     },
@@ -14871,11 +14878,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 90
+          "line": 91
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 856
+          "line": 844
         }
       ]
     },
@@ -14895,7 +14902,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 272
+          "line": 273
         }
       ]
     },
@@ -14905,7 +14912,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 279
+          "line": 280
         }
       ]
     },
@@ -14935,7 +14942,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 589
+          "line": 613
         }
       ]
     },
@@ -14945,7 +14952,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 288
+          "line": 291
         }
       ]
     },
@@ -14975,7 +14982,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1626
+          "line": 1627
         }
       ]
     },
@@ -15025,7 +15032,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 674
+          "line": 675
         }
       ]
     },
@@ -15045,7 +15052,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 946
+          "line": 952
         }
       ]
     },
@@ -15055,7 +15062,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 697
+          "line": 685
         }
       ]
     },
@@ -15135,7 +15142,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 760
+          "line": 748
         }
       ]
     },
@@ -15145,7 +15152,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 402
+          "line": 404
         }
       ]
     },
@@ -15165,7 +15172,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1359
+          "line": 1360
         }
       ]
     },
@@ -15305,7 +15312,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 249
+          "line": 250
         }
       ]
     },
@@ -15315,7 +15322,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 374
+          "line": 375
         }
       ]
     },
@@ -15325,7 +15332,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 200
+          "line": 201
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/RevisionLogView.tsx",
@@ -15339,7 +15346,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 703
+          "line": 691
         }
       ]
     },
@@ -15481,7 +15488,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 331
+          "line": 335
         }
       ]
     },
@@ -15511,7 +15518,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 207
+          "line": 208
         }
       ]
     },
@@ -15541,7 +15548,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 370
+          "line": 371
         }
       ]
     },
@@ -15551,7 +15558,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 79
+          "line": 80
         }
       ]
     },
@@ -15561,7 +15568,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/files/fileStatus.ts",
-          "line": 78
+          "line": 97
         }
       ]
     },
@@ -15571,7 +15578,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/files/fileStatus.ts",
-          "line": 43
+          "line": 50
         }
       ]
     },
@@ -15599,7 +15606,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 520
+          "line": 544
         }
       ]
     },
@@ -15647,7 +15654,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1303
+          "line": 1304
         }
       ]
     },
@@ -15711,7 +15718,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/utils/mutationInvalidation.ts",
-          "line": 6
+          "line": 12
         }
       ]
     },
@@ -15857,7 +15864,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 187
+          "line": 188
         }
       ]
     },
@@ -15907,7 +15914,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 170
+          "line": 171
         }
       ]
     },
@@ -15917,7 +15924,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 171
+          "line": 172
         }
       ]
     },
@@ -15927,7 +15934,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 167
+          "line": 168
         },
         {
           "file": "src/renderer/src/components/ui/ThreeWayMergeEditor.tsx",
@@ -15941,7 +15948,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 172
+          "line": 173
         }
       ]
     },
@@ -15951,7 +15958,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 168
+          "line": 169
         }
       ]
     },
@@ -15981,7 +15988,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 169
+          "line": 170
         }
       ]
     },
@@ -16171,7 +16178,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 41
+          "line": 42
         }
       ]
     },
@@ -16201,7 +16208,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 128
+          "line": 133
         }
       ]
     },
@@ -16261,7 +16268,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 179
+          "line": 180
         }
       ]
     },
@@ -16321,7 +16328,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 136
+          "line": 141
         }
       ]
     },
@@ -16421,7 +16428,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useIncrementalStatus.ts",
-          "line": 99
+          "line": 100
         }
       ]
     },
@@ -16447,7 +16454,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 122
+          "line": 123
         },
         {
           "file": "src/renderer/src/features/ai-review-center/useCommitStack.ts",
@@ -16515,7 +16522,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 77
+          "line": 79
         }
       ]
     },
@@ -16525,7 +16532,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 61
+          "line": 62
         }
       ]
     },
@@ -16755,7 +16762,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 60
+          "line": 59
         }
       ]
     },
@@ -16836,8 +16843,8 @@
       ]
     },
     {
-      "key": "null.const.isloadingrevisionimpact.setisloadingrevisionimpact.usestate.false.const.revisionimpactnonce.setrevisionimpactnonce.usestate.0.const.limit.setlimit.usestate.default.limit.const.configpath.setconfigpath.usestate.path.const.currentpage.setcurrentpage.usestate.1.const.showmergehistory.setshowmergehistory.usestate.false.const.stoponcopy.setstoponcopy.usestate.false.const.strictnodehistory.setstrictnodehistory.usestate.false.const.includeallrevisionproperties.setincludeallrevisionproperties.usestate.false.const.releasenotes.setreleasenotes.usestate",
-      "text": "(null); const [isLoadingRevisionImpact, setIsLoadingRevisionImpact] = useState(false); const [revisionImpactNonce, setRevisionImpactNonce] = useState(0); const [limit, setLimit] = useState(DEFAULT_LIMIT); const [configPath, setConfigPath] = useState(path); const [currentPage, setCurrentPage] = useState(1); const [showMergeHistory, setShowMergeHistory] = useState(false); const [stopOnCopy, setStopOnCopy] = useState(false); const [strictNodeHistory, setStrictNodeHistory] = useState(false); const [includeAllRevisionProperties, setIncludeAllRevisionProperties] = useState(false); const [releaseNotes, setReleaseNotes] = useState",
+      "key": "null.const.isloadingrevisionimpact.setisloadingrevisionimpact.usestate.false.const.revisionimpactnonce.setrevisionimpactnonce.usestate.0.const.limit.setlimit.usestate.default.limit.const.configpath.setconfigpath.usestate.path.const.currentpage.setcurrentpage.usestate.1.const.showmergehistory.setshowmergehistory.usestate.false.const.stoponcopy.setstoponcopy.usestate.false.const.includeallrevisionproperties.setincludeallrevisionproperties.usestate.false.const.releasenotes.setreleasenotes.usestate",
+      "text": "(null); const [isLoadingRevisionImpact, setIsLoadingRevisionImpact] = useState(false); const [revisionImpactNonce, setRevisionImpactNonce] = useState(0); const [limit, setLimit] = useState(DEFAULT_LIMIT); const [configPath, setConfigPath] = useState(path); const [currentPage, setCurrentPage] = useState(1); const [showMergeHistory, setShowMergeHistory] = useState(false); const [stopOnCopy, setStopOnCopy] = useState(false); const [includeAllRevisionProperties, setIncludeAllRevisionProperties] = useState(false); const [releaseNotes, setReleaseNotes] = useState",
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
@@ -16851,7 +16858,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 161
+          "line": 162
         }
       ]
     },
@@ -16905,7 +16912,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 87
+          "line": 88
         }
       ]
     },
@@ -16925,7 +16932,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useIncrementalStatus.ts",
-          "line": 96
+          "line": 97
         }
       ]
     },
@@ -16977,7 +16984,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 84
+          "line": 83
         }
       ]
     },
@@ -17167,7 +17174,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useSvnActions.ts",
-          "line": 20
+          "line": 19
         }
       ]
     },
@@ -17247,7 +17254,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 165
+          "line": 166
         }
       ]
     },
@@ -17267,7 +17274,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 62
+          "line": 61
         }
       ]
     },
@@ -17455,7 +17462,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 68
+          "line": 67
         }
       ]
     },
@@ -17465,7 +17472,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 59
+          "line": 58
         }
       ]
     },
@@ -17539,7 +17546,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 121
+          "line": 122
         }
       ]
     },
@@ -17633,7 +17640,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 89
+          "line": 90
         }
       ]
     },
@@ -17643,7 +17650,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 61
+          "line": 62
         }
       ]
     },
@@ -17653,7 +17660,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 60
+          "line": 61
         }
       ]
     },
@@ -17663,7 +17670,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 62
+          "line": 63
         }
       ]
     },
@@ -17707,7 +17714,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 136
+          "line": 137
         }
       ]
     },
@@ -17787,7 +17794,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 62
+          "line": 63
         }
       ]
     },
@@ -17817,7 +17824,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 137
+          "line": 138
         }
       ]
     },
@@ -17867,7 +17874,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 177
+          "line": 178
         }
       ]
     },
@@ -17877,7 +17884,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 135
+          "line": 136
         },
         {
           "file": "src/renderer/src/components/ui/ApplyPatchDialog.tsx",
@@ -18117,7 +18124,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 125
+          "line": 130
         }
       ]
     },
@@ -18261,7 +18268,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 129
+          "line": 134
         }
       ]
     },
@@ -18331,7 +18338,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 132
+          "line": 137
         }
       ]
     },
@@ -18617,7 +18624,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 826
+          "line": 832
         },
         {
           "file": "src/renderer/src/components/ui/AddRepoModal.tsx",
@@ -18641,7 +18648,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/CommitHistory.tsx",
-          "line": 208
+          "line": 209
         }
       ]
     },
@@ -18791,7 +18798,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 842
+          "line": 848
         }
       ]
     },
@@ -18841,7 +18848,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 668
+          "line": 674
         }
       ]
     },
@@ -19293,7 +19300,7 @@
         },
         {
           "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
-          "line": 129
+          "line": 132
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/SwitchDialog.tsx",
@@ -19475,7 +19482,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 245
+          "line": 271
         }
       ]
     },
@@ -19737,7 +19744,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 367
+          "line": 370
         }
       ]
     },
@@ -19747,7 +19754,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 870
+          "line": 876
         }
       ]
     },
@@ -19807,7 +19814,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1184
+          "line": 1185
         }
       ]
     },
@@ -19981,7 +19988,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1347
+          "line": 1348
         }
       ]
     },
@@ -19991,7 +19998,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1267
+          "line": 1268
         }
       ]
     },
@@ -20127,7 +20134,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1033
+          "line": 1021
         }
       ]
     },
@@ -20181,7 +20188,7 @@
         },
         {
           "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
-          "line": 106
+          "line": 109
         }
       ]
     },
@@ -20195,7 +20202,7 @@
         },
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 71
+          "line": 72
         },
         {
           "file": "src/renderer/src/components/history/useLogViewState.tsx",
@@ -20291,7 +20298,7 @@
         },
         {
           "file": "src/renderer/src/features/repo-browser/hooks/useAffectedCounts.ts",
-          "line": 32
+          "line": 25
         },
         {
           "file": "src/renderer/src/features/repo-browser/hooks/useRepoListing.ts",
@@ -20307,7 +20314,7 @@
         },
         {
           "file": "src/renderer/src/features/repo-browser/lib/remoteOps.ts",
-          "line": 326
+          "line": 307
         },
         {
           "file": "src/renderer/src/features/working-copy-command-center/model.ts",
@@ -20431,7 +20438,7 @@
         },
         {
           "file": "src/renderer/src/hooks/useWorkingCopyFreshness.ts",
-          "line": 125
+          "line": 126
         },
         {
           "file": "src/renderer/src/lib/patchHub.ts",
@@ -20447,11 +20454,11 @@
         },
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 83
+          "line": 93
         },
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 99
+          "line": 129
         },
         {
           "file": "src/renderer/src/lib/useOptimisticMutation.ts",
@@ -20467,23 +20474,23 @@
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 23
+          "line": 25
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 66
+          "line": 75
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 73
+          "line": 84
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 98
+          "line": 133
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 112
+          "line": 147
         },
         {
           "file": "src/renderer/src/utils/sparseErrorHandling.ts",
@@ -20513,15 +20520,19 @@
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 35
+          "line": 39
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 98
+          "line": 84
         },
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 112
+          "line": 133
+        },
+        {
+          "file": "src/renderer/src/utils/cachedSvnRead.ts",
+          "line": 147
         }
       ]
     },
@@ -20531,7 +20542,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 66
+          "line": 71
         }
       ]
     },
@@ -20651,7 +20662,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 416
+          "line": 445
         }
       ]
     },
@@ -20775,7 +20786,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 447
+          "line": 441
         }
       ]
     },
@@ -20785,7 +20796,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useWorkingCopyFreshness.ts",
-          "line": 56
+          "line": 57
         }
       ]
     },
@@ -20805,7 +20816,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 266
+          "line": 381
         }
       ]
     },
@@ -20859,7 +20870,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 779
+          "line": 780
         }
       ]
     },
@@ -20897,7 +20908,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 794
+          "line": 795
         }
       ]
     },
@@ -20967,7 +20978,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 648
+          "line": 672
         }
       ]
     },
@@ -20977,7 +20988,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 643
+          "line": 667
         }
       ]
     },
@@ -21017,7 +21028,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 259
+          "line": 285
         }
       ]
     },
@@ -21027,7 +21038,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 227
+          "line": 237
         }
       ]
     },
@@ -21057,7 +21068,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 605
+          "line": 611
         }
       ]
     },
@@ -21077,7 +21088,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1086
+          "line": 1087
         }
       ]
     },
@@ -21087,7 +21098,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 768
+          "line": 774
         }
       ]
     },
@@ -21137,7 +21148,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 981
+          "line": 982
         }
       ]
     },
@@ -21181,7 +21192,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 227
+          "line": 230
         },
         {
           "file": "src/renderer/src/components/tutorial/ShortcutsStep.tsx",
@@ -21189,7 +21200,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 618
+          "line": 619
         },
         {
           "file": "src/renderer/src/components/ui/LockManagementDialog.tsx",
@@ -21197,11 +21208,11 @@
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 545
+          "line": 533
         },
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 231
+          "line": 257
         },
         {
           "file": "src/renderer/src/components/ui/ShellIntegrationDialog.tsx",
@@ -21229,7 +21240,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 245
+          "line": 253
         }
       ]
     },
@@ -21249,7 +21260,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 619
+          "line": 620
         }
       ]
     },
@@ -21283,7 +21294,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 246
+          "line": 254
         }
       ]
     },
@@ -21293,7 +21304,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 546
+          "line": 534
         }
       ]
     },
@@ -21421,7 +21432,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 915
+          "line": 921
         }
       ]
     },
@@ -21540,12 +21551,12 @@
       ]
     },
     {
-      "key": "remotestatuses.array",
-      "text": ", remoteStatuses: Array",
+      "key": "remoteproblems.array",
+      "text": ", remoteProblems: Array",
       "occurrences": [
         {
           "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 226
+          "line": 236
         }
       ]
     },
@@ -21569,7 +21580,7 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 971
+          "line": 977
         }
       ]
     },
@@ -21743,7 +21754,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 522
+          "line": 528
         }
       ]
     },
@@ -21753,7 +21764,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 530
+          "line": 554
         },
         {
           "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
@@ -21761,7 +21772,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 247
+          "line": 273
         },
         {
           "file": "src/renderer/src/components/ui/PluginManagerDialog.tsx",
@@ -21789,7 +21800,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 811
+          "line": 817
         }
       ]
     },
@@ -21809,15 +21820,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 399
+          "line": 405
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 400
+          "line": 406
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 565
+          "line": 571
         },
         {
           "file": "src/renderer/src/features/repo-browser/RepoBrowserScreen.tsx",
@@ -21841,7 +21852,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 223
+          "line": 231
         }
       ]
     },
@@ -21933,7 +21944,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 434
+          "line": 437
         },
         {
           "file": "src/renderer/src/components/ui/ImportDialog.tsx",
@@ -22013,7 +22024,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 874
+          "line": 875
         }
       ]
     },
@@ -22023,7 +22034,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 760
+          "line": 761
         }
       ]
     },
@@ -22107,7 +22118,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 276
+          "line": 277
         }
       ]
     },
@@ -22127,7 +22138,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1580
+          "line": 1634
         }
       ]
     },
@@ -22197,7 +22208,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 204
+          "line": 207
         }
       ]
     },
@@ -22207,7 +22218,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 206
+          "line": 209
         }
       ]
     },
@@ -22379,11 +22390,11 @@
         },
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 191
+          "line": 192
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 895
+          "line": 883
         }
       ]
     },
@@ -22427,7 +22438,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 893
+          "line": 881
         }
       ]
     },
@@ -22437,7 +22448,17 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 447
+          "line": 449
+        }
+      ]
+    },
+    {
+      "key": "retry.svn.details",
+      "text": "Retry SVN details",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/FileExplorer.tsx",
+          "line": 1733
         }
       ]
     },
@@ -22471,7 +22492,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1552
+          "line": 1543
+        },
+        {
+          "file": "src/renderer/src/components/FileExplorer.tsx",
+          "line": 1573
+        },
+        {
+          "file": "src/renderer/src/components/FileExplorer.tsx",
+          "line": 2476
         },
         {
           "file": "src/renderer/src/components/ui/Breadcrumb.tsx",
@@ -22505,7 +22534,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useIncrementalStatus.ts",
-          "line": 270
+          "line": 272
         }
       ]
     },
@@ -22525,7 +22554,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 918
+          "line": 906
         }
       ]
     },
@@ -22545,7 +22574,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/BlameViewer.tsx",
-          "line": 254
+          "line": 255
         }
       ]
     },
@@ -22575,7 +22604,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 851
+          "line": 857
         }
       ]
     },
@@ -22609,7 +22638,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1798
+          "line": 1868
         }
       ]
     },
@@ -22663,7 +22692,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1174
+          "line": 1175
         }
       ]
     },
@@ -22748,6 +22777,16 @@
       ]
     },
     {
+      "key": "review.local.changes",
+      "text": "Review local changes",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/sidebar/WorkingCopyPanel.tsx",
+          "line": 57
+        }
+      ]
+    },
+    {
       "key": "review.questions",
       "text": "Review questions",
       "occurrences": [
@@ -22763,7 +22802,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1055
+          "line": 1043
         }
       ]
     },
@@ -22783,7 +22822,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1172
+          "line": 1173
         }
       ]
     },
@@ -22859,11 +22898,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 439
+          "line": 440
         },
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 445
+          "line": 446
         }
       ]
     },
@@ -22873,7 +22912,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 240
+          "line": 241
         }
       ]
     },
@@ -22883,7 +22922,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 872
+          "line": 860
         }
       ]
     },
@@ -22893,7 +22932,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 385
+          "line": 379
         }
       ]
     },
@@ -22913,11 +22952,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 501
+          "line": 489
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 511
+          "line": 499
         },
         {
           "file": "src/renderer/src/components/ui/PropertiesDialog.tsx",
@@ -22931,7 +22970,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 950
+          "line": 938
         }
       ]
     },
@@ -23021,7 +23060,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 542
+          "line": 566
         }
       ]
     },
@@ -23031,7 +23070,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 382
+          "line": 383
         }
       ]
     },
@@ -23105,7 +23144,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 841
+          "line": 842
         }
       ]
     },
@@ -23115,7 +23154,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 938
+          "line": 939
         }
       ]
     },
@@ -23155,7 +23194,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 463
+          "line": 465
         }
       ]
     },
@@ -23165,7 +23204,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 215
+          "line": 218
         }
       ]
     },
@@ -23199,7 +23238,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 265
+          "line": 380
         }
       ]
     },
@@ -23223,7 +23262,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 349
+          "line": 352
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/DiffView.tsx",
@@ -23315,7 +23354,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 296
+          "line": 299
         },
         {
           "file": "src/renderer/src/components/ui/PropertiesDialog.tsx",
@@ -23517,7 +23556,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 288
+          "line": 291
         }
       ]
     },
@@ -23599,7 +23638,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 120
+          "line": 121
         }
       ]
     },
@@ -23619,7 +23658,17 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 237
+          "line": 239
+        }
+      ]
+    },
+    {
+      "key": "scanning.working.copy.health",
+      "text": "Scanning working-copy health",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/RepoDiagnostics.tsx",
+          "line": 268
         }
       ]
     },
@@ -23697,7 +23746,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 650
+          "line": 656
         }
       ]
     },
@@ -23747,7 +23796,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1282
+          "line": 1283
         }
       ]
     },
@@ -23843,7 +23892,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1635
+          "line": 1636
         }
       ]
     },
@@ -23853,7 +23902,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1475
+          "line": 1517
         }
       ]
     },
@@ -23893,7 +23942,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 1010
+          "line": 998
         }
       ]
     },
@@ -23907,7 +23956,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 637
+          "line": 638
         }
       ]
     },
@@ -23931,7 +23980,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 636
+          "line": 637
         }
       ]
     },
@@ -23961,7 +24010,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 508
+          "line": 509
         }
       ]
     },
@@ -23971,7 +24020,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 645
+          "line": 646
         }
       ]
     },
@@ -23991,7 +24040,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1761
+          "line": 1831
         }
       ]
     },
@@ -24031,7 +24080,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1756
+          "line": 1826
         },
         {
           "file": "src/renderer/src/features/repo-browser/components/RepoContents.tsx",
@@ -24045,7 +24094,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 630
+          "line": 631
         }
       ]
     },
@@ -24069,7 +24118,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1319
+          "line": 1320
         }
       ]
     },
@@ -24109,7 +24158,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/features/repo-browser/hooks/useAffectedCounts.ts",
-          "line": 28
+          "line": 21
         }
       ]
     },
@@ -24129,7 +24178,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 378
+          "line": 381
         }
       ]
     },
@@ -24409,15 +24458,15 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 482
+          "line": 488
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 483
+          "line": 489
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 799
+          "line": 805
         },
         {
           "file": "src/renderer/src/components/ui/PluginManagerDialog.tsx",
@@ -24517,11 +24566,11 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 372
+          "line": 378
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 503
+          "line": 509
         }
       ]
     },
@@ -24651,7 +24700,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 748
+          "line": 754
         }
       ]
     },
@@ -24741,11 +24790,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 547
+          "line": 548
         },
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 555
+          "line": 556
         }
       ]
     },
@@ -24755,7 +24804,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 546
+          "line": 547
         }
       ]
     },
@@ -24765,11 +24814,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/history/RevisionGraphPanel.tsx",
-          "line": 474
+          "line": 475
         },
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 835
+          "line": 823
         }
       ]
     },
@@ -24951,11 +25000,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 369
+          "line": 375
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 491
+          "line": 497
         }
       ]
     },
@@ -25131,11 +25180,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 595
+          "line": 601
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 597
+          "line": 603
         }
       ]
     },
@@ -25421,7 +25470,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 264
+          "line": 290
         }
       ]
     },
@@ -25627,7 +25676,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 781
+          "line": 782
         }
       ]
     },
@@ -25637,7 +25686,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 278
+          "line": 280
         }
       ]
     },
@@ -25647,7 +25696,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 276
+          "line": 278
         }
       ]
     },
@@ -25657,7 +25706,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 275
+          "line": 277
         }
       ]
     },
@@ -25677,11 +25726,11 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 162
+          "line": 163
         },
         {
           "file": "src/renderer/src/components/ui/ChangelistSuggestionsPanel.tsx",
-          "line": 288
+          "line": 290
         }
       ]
     },
@@ -25711,7 +25760,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 217
+          "line": 219
         }
       ]
     },
@@ -25751,7 +25800,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 173
+          "line": 174
         }
       ]
     },
@@ -25821,7 +25870,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 336
+          "line": 338
         }
       ]
     },
@@ -25831,7 +25880,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 432
+          "line": 456
         }
       ]
     },
@@ -25881,7 +25930,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 379
+          "line": 382
         }
       ]
     },
@@ -25985,7 +26034,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 241
+          "line": 244
         }
       ]
     },
@@ -26025,7 +26074,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 423
+          "line": 417
         }
       ]
     },
@@ -26145,7 +26194,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 337
+          "line": 339
         }
       ]
     },
@@ -26155,7 +26204,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 439
+          "line": 463
         }
       ]
     },
@@ -26315,7 +26364,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 398
+          "line": 427
         }
       ]
     },
@@ -26613,7 +26662,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 632
+          "line": 620
         }
       ]
     },
@@ -26633,7 +26682,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 961
+          "line": 962
         }
       ]
     },
@@ -26927,7 +26976,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 334
+          "line": 336
         }
       ]
     },
@@ -27107,7 +27156,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 235
+          "line": 238
         }
       ]
     },
@@ -27147,7 +27196,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1092
+          "line": 1093
         }
       ]
     },
@@ -27197,11 +27246,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 67
-        },
-        {
-          "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 83
+          "line": 93
         }
       ]
     },
@@ -27423,7 +27468,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 320
+          "line": 323
         }
       ]
     },
@@ -27539,7 +27584,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 267
+          "line": 293
         }
       ]
     },
@@ -27651,7 +27696,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
-          "line": 71
+          "line": 77
         }
       ]
     },
@@ -27661,7 +27706,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 229
+          "line": 239
         }
       ]
     },
@@ -27691,7 +27736,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/sidebar/sidebarData.ts",
-          "line": 620
+          "line": 629
         }
       ]
     },
@@ -27789,7 +27834,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/commit/useCommitDialogController.ts",
-          "line": 144
+          "line": 145
         }
       ]
     },
@@ -27877,7 +27922,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 865
+          "line": 871
         }
       ]
     },
@@ -28025,7 +28070,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 625
+          "line": 631
         }
       ]
     },
@@ -28035,7 +28080,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 894
+          "line": 900
         }
       ]
     },
@@ -28055,7 +28100,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
-          "line": 317
+          "line": 320
         }
       ]
     },
@@ -28149,7 +28194,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 639
+          "line": 627
         }
       ]
     },
@@ -28159,7 +28204,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 535
+          "line": 559
         }
       ]
     },
@@ -28277,7 +28322,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/CommitDialog.tsx",
-          "line": 1439
+          "line": 1440
         }
       ]
     },
@@ -28427,7 +28472,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 631
+          "line": 619
         }
       ]
     },
@@ -28481,7 +28526,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 549
+          "line": 573
         }
       ]
     },
@@ -28539,7 +28584,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 506
+          "line": 530
         }
       ]
     },
@@ -28613,7 +28658,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/LogViewer.tsx",
-          "line": 842
+          "line": 830
         }
       ]
     },
@@ -28903,7 +28948,17 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useWorkingCopyFreshness.ts",
-          "line": 127
+          "line": 128
+        }
+      ]
+    },
+    {
+      "key": "void.promise-2",
+      "text": "void ): Promise",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/lib/queryTimeout.ts",
+          "line": 75
         }
       ]
     },
@@ -28933,7 +28988,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/hooks/useSvnActions.ts",
-          "line": 738
+          "line": 713
         }
       ]
     },
@@ -29217,7 +29272,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/WorkingCopyFixWizard.tsx",
-          "line": 337
+          "line": 339
         }
       ]
     },
@@ -29292,22 +29347,12 @@
       ]
     },
     {
-      "key": "window.api.svn.info.path.promise",
-      "text": "window.api.svn.info(path) ): Promise",
+      "key": "window.api.svn.info.path.persistinbackground.false.promise",
+      "text": "window.api.svn.info(path), persistInBackground = false ): Promise",
       "occurrences": [
         {
           "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 66
-        }
-      ]
-    },
-    {
-      "key": "window.api.svn.status.path.promise",
-      "text": "window.api.svn.status(path) ): Promise",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/utils/cachedSvnRead.ts",
-          "line": 73
+          "line": 75
         }
       ]
     },
@@ -29381,7 +29426,7 @@
         },
         {
           "file": "src/renderer/src/components/Sidebar.tsx",
-          "line": 572
+          "line": 578
         },
         {
           "file": "src/renderer/src/features/working-copy-command-center/CommandCenterSection.tsx",
@@ -29413,7 +29458,7 @@
         },
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 444
+          "line": 447
         },
         {
           "file": "src/renderer/src/components/ui/DiskUsagePanel.tsx",
@@ -29431,7 +29476,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 500
+          "line": 524
         },
         {
           "file": "src/renderer/src/components/tutorial/DiffViewerStep.tsx",
@@ -29475,7 +29520,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1561
+          "line": 1615
         }
       ]
     },
@@ -29509,7 +29554,17 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/RepoDiagnostics.tsx",
-          "line": 284
+          "line": 288
+        }
+      ]
+    },
+    {
+      "key": "working.copy.health.scan.failed",
+      "text": "Working-copy health scan failed",
+      "occurrences": [
+        {
+          "file": "src/renderer/src/components/RepoDiagnostics.tsx",
+          "line": 277
         }
       ]
     },
@@ -29529,7 +29584,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/ModificationsView.tsx",
-          "line": 238
+          "line": 264
         }
       ]
     },
@@ -29583,7 +29638,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/DiffWizard.tsx",
-          "line": 379
+          "line": 382
         }
       ]
     },
@@ -29637,7 +29692,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/FileExplorer.tsx",
-          "line": 1692
+          "line": 1762
         }
       ]
     },
@@ -29807,7 +29862,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 265
+          "line": 266
         }
       ]
     },
@@ -29817,7 +29872,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/components/ui/RevisionGraph.tsx",
-          "line": 253
+          "line": 254
         }
       ]
     }

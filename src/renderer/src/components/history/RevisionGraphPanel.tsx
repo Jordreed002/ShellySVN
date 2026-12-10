@@ -21,6 +21,7 @@ import {
   type RevisionGraphNode,
 } from '@renderer/lib/revisionGraph';
 import type { SvnLogEntry } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { SkeletonList } from '@renderer/components/ui/Skeleton';
 
 const PANEL_MAX_LANES = 14;
@@ -75,7 +76,7 @@ export function RevisionGraphPanel({
     queryKey: svnLogMergeHistory(path),
     queryFn: async ({ signal }) =>
       readCachedLog(path, `${path}::${buildLogCacheScope(LOG_LIMIT, true, {})}`, () =>
-        window.api.svn.log(path, LOG_LIMIT, undefined, undefined, true, { signal })
+        window.api.svn.log(path, LOG_LIMIT, undefined, undefined, true, svnReadCancellation(signal))
       ),
     enabled: !!path && path !== '/',
     refetchOnMount: 'always',

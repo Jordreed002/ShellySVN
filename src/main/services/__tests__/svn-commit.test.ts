@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { access, readFile } from 'node:fs/promises';
 
 const mockState = vi.hoisted(() => ({
   executeHooksForType: vi.fn().mockResolvedValue({ allSucceeded: true }),
@@ -50,6 +51,28 @@ describe('svn-commit', () => {
       output: 'Committed revision 123.',
     });
     mockState.getNetworkOptionsForWorkingCopyPath.mockResolvedValue({ trustSslFailures: false });
+  });
+
+  it('commits a large selection in one command and removes the temporary target file', async () => {
+    const paths = [
+      'C:/wc/first.txt',
+      'C:/wc/naïve.txt',
+      ...Array.from({ length: 1_000 }, (_, index) =>
+        `C:/wc/long directory/review/file-${index}@2.txt`
+      ),
+    ];
+    let targetFile = '';
+    mockState.runSvnText.mockImplementationOnce(async (args: string[]) => {
+      targetFile = args[args.indexOf('--targets') + 1];
+      expect(args.slice(args.indexOf('--') + 1)).toEqual(paths.slice(0, 2));
+      const targets = (await readFile(targetFile, 'utf8')).trimEnd().split('\n');
+      expect(targets).toEqual(paths.slice(2).map((path) => path + '@'));
+      return 'Committed revision 123.';
+    });
+
+    await expect(commit(paths, 'Large selection')).resolves.toMatchObject({ revision: 123 });
+    expect(mockState.runSvnText).toHaveBeenCalledTimes(1);
+    await expect(access(targetFile)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('strips null bytes before passing commit messages to hooks and svn', async () => {

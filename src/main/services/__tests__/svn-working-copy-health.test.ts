@@ -15,6 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
   runSvnText: vi.fn(async () => ''),
+  resolveSvnExecution: vi.fn(async () => ({ svnCommand: 'svn', context: { sslVerify: true } })),
+  workerRun: vi.fn(),
+  workerCancel: vi.fn(),
   runSerializedWorkingCopyMutation: vi.fn(async (_key: string, task: () => Promise<unknown>) =>
     task()
   ),
@@ -22,6 +25,15 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock('../svn-executor', () => ({
   runSvnText: mockState.runSvnText,
+  resolveSvnExecution: mockState.resolveSvnExecution,
+}));
+
+vi.mock('../../workers/WorkerPool', () => ({
+  getSharedWorkerPool: () => ({ run: mockState.workerRun, cancel: mockState.workerCancel }),
+}));
+
+vi.mock('../wc-operation-context', () => ({
+  resolveWcContextForOperation: vi.fn(async () => ({ context: { connectionTimeout: 60 } })),
 }));
 
 vi.mock('../svn-mutation-queue', () => ({
@@ -30,6 +42,7 @@ vi.mock('../svn-mutation-queue', () => ({
 
 import {
   buildInterruptedMutationRecoveryPlan,
+  cancelWorkingCopyHealthScan,
   detectPartialWorkingCopyMutation,
   executeInterruptedMutationRecoveryPlan,
   scanWorkingCopyHealth,
@@ -442,60 +455,63 @@ describe('executeInterruptedMutationRecoveryPlan (item #31)', () => {
   });
 });
 
-describe('scanWorkingCopyHealth (huge working-copy tolerance)', () => {
-  let root: string | null = null;
+describe('scanWorkingCopyHealth', () => {
+  let root: string;
 
   beforeEach(async () => {
-    mockState.runSvnText.mockReset();
-    mockState.runSvnText.mockImplementation(async () => '');
+    vi.clearAllMocks();
     clearApprovedPathsForTests();
-    root = await createWorkingCopyFixture('none');
+    root = await createWorkingCopyFixture();
     approvePathForIpc(root, 'directory');
   });
 
   afterEach(async () => {
     clearApprovedPathsForTests();
-    if (root) await rm(root, { recursive: true, force: true });
-    root = null;
+    await rm(root, { recursive: true, force: true });
   });
 
-  it('derives revisions from truncated info XML instead of crashing', async () => {
-    const wcRoot = root as string;
-    mockState.runSvnText.mockImplementation(async (args: string[]) => {
-      if (args[0] === 'status') {
-        return statusXml(wcRoot, [{ path: join(wcRoot, 'src'), item: 'modified' }]);
-      }
-      // `svn info --xml --depth infinity` output that hit the size cap: cut
-      // off mid-tag, which no XML parser accepts.
-      return (
-        `<?xml version="1.0" encoding="UTF-8"?><info>` +
-        `<entry path="${join(wcRoot, 'a')}" revision="10">` +
-        `<entry path="${join(wcRoot, 'b')}" revision="12">` +
-        `<entry path="${join(wcRoot, 'c')}`
-      );
+  it('delegates SVN commands and analysis to a worker after approving the path', async () => {
+    const canonicalRoot = realpathSync(root);
+    const report = { workingCopyPath: canonicalRoot, issues: [] };
+    mockState.workerRun.mockResolvedValue(report);
+
+    await expect(scanWorkingCopyHealth(root, 'scan-1')).resolves.toBe(report);
+    expect(mockState.workerRun).toHaveBeenCalledWith(
+      'svn:workingCopyHealth',
+      { dirPath: canonicalRoot, svnCommand: 'svn', context: { sslVerify: true } },
+      { id: 'scan-1', priority: 'interactive' }
+    );
+    expect(mockState.runSvnText).not.toHaveBeenCalled();
+    expect(mockState.resolveSvnExecution).toHaveBeenCalledWith({
+      operationContext: { connectionTimeout: 60 },
     });
-
-    const report = await scanWorkingCopyHealth(wcRoot);
-
-    // min/max recovered by scanning revision attributes out of the prefix.
-    expect(report.minimumRevision).toBe(10);
-    expect(report.maximumRevision).toBe(12);
-    expect(report.issues.some((issue) => issue.kind === 'mixed-revisions')).toBe(true);
+    expect(cancelWorkingCopyHealthScan('scan-1')).toBe(false);
   });
 
-  it('produces a clean report when no revisions can be recovered', async () => {
-    const wcRoot = root as string;
-    mockState.runSvnText.mockImplementation(async (args: string[]) => {
-      if (args[0] === 'status') {
-        return statusXml(wcRoot, [{ path: join(wcRoot, 'src'), item: 'modified' }]);
-      }
-      return '<?xml version="1.0" encoding="UTF-8"?><info><ent';
+  it('does not enqueue an unapproved path', async () => {
+    clearApprovedPathsForTests();
+
+    await expect(scanWorkingCopyHealth(root)).rejects.toThrow('folder selected through ShellySVN');
+    expect(mockState.workerRun).not.toHaveBeenCalled();
+  });
+
+  it('honors cancellation before and after entering the pool', async () => {
+    const pendingApproval = scanWorkingCopyHealth(root, 'scan-before-queue');
+    expect(cancelWorkingCopyHealthScan('scan-before-queue')).toBe(true);
+    await expect(pendingApproval).rejects.toThrow();
+    expect(mockState.workerRun).not.toHaveBeenCalled();
+
+    const { promise, reject } = Promise.withResolvers<never>();
+    mockState.workerRun.mockReturnValue(promise);
+    mockState.workerCancel.mockImplementation(() => {
+      reject(new Error('Worker cancelled'));
+      return true;
     });
-
-    const report = await scanWorkingCopyHealth(wcRoot);
-
-    expect(report.minimumRevision).toBeNull();
-    expect(report.maximumRevision).toBeNull();
-    expect(report.issues.some((issue) => issue.kind === 'missing')).toBe(false);
+    const pendingWorker = scanWorkingCopyHealth(root, 'scan-in-pool');
+    const assertion = expect(pendingWorker).rejects.toThrow('Worker cancelled');
+    await vi.waitFor(() => expect(mockState.workerRun).toHaveBeenCalled());
+    expect(cancelWorkingCopyHealthScan('scan-in-pool')).toBe(true);
+    await assertion;
+    expect(mockState.workerCancel).toHaveBeenCalledWith('scan-in-pool');
   });
 });

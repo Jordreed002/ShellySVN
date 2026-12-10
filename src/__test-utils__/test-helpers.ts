@@ -396,7 +396,6 @@ function createMockElectronAPI() {
       getDirectoryMetadata: vi.fn().mockResolvedValue({
         parentPath: null,
         isVersioned: true,
-        statusData: { directStatus: {}, allEntries: [] },
         svnInfo: null,
         workingCopyUpgradeStatus: { path: '', required: false },
         workingCopyContext: null,

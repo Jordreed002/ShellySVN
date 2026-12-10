@@ -13,6 +13,7 @@ import {
   defaultQueryRetry,
   describeQuerySource,
   isQueryTimeoutError,
+  svnReadCancellation,
   withTimeout,
 } from '../queryTimeout';
 
@@ -85,6 +86,15 @@ describe('defaultQueryRetry', () => {
     expect(defaultQueryRetry(0, new Error('E175002'))).toBe(true);
     expect(defaultQueryRetry(1, new Error('E175002'))).toBe(false);
     expect(defaultQueryRetry(0, new QueryTimeoutError('svn:log', 45_000))).toBe(false);
+    expect(defaultQueryRetry(0, new Error('Worker job timed out after 300000ms'))).toBe(false);
+    expect(
+      defaultQueryRetry(
+        0,
+        Object.assign(new Error('SVN failed'), {
+          commandError: { category: 'timeout' },
+        })
+      )
+    ).toBe(false);
   });
 });
 
@@ -144,6 +154,26 @@ describe('createAppQueryClient', () => {
     resolveFn?.('too late');
     await vi.advanceTimersByTimeAsync(1);
     await Promise.resolve();
+  });
+
+  it('notifies a bridged read subscriber when the query deadline expires', async () => {
+    const client = createAppQueryClient();
+    const abort = vi.fn();
+    const request = client.fetchQuery({
+      queryKey: ['svn:status', '/wc'],
+      queryFn: ({ signal }) => {
+        svnReadCancellation(signal).subscribeAbort?.(abort);
+        return never();
+      },
+      meta: { timeoutMs: 250 },
+    });
+    const assertion = expect(request).rejects.toBeInstanceOf(QueryTimeoutError);
+
+    await vi.advanceTimersByTimeAsync(249);
+    expect(abort).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    expect(abort).toHaveBeenCalledTimes(1);
   });
 
   it('leaves meta.noTimeout queries without a deadline', async () => {

@@ -165,7 +165,14 @@ describe('useLogCache', () => {
       refreshed = await result.current.refreshLog();
     });
 
-    expect(svnApi.log).toHaveBeenCalledWith('C:/repo', 200, undefined, undefined, false);
+    expect(svnApi.log).toHaveBeenCalledWith(
+      'C:/repo',
+      200,
+      undefined,
+      undefined,
+      false,
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
     expect(refreshed).toBe(cachedLog);
     expect(result.current.isOffline).toBe(true);
   });
@@ -179,7 +186,14 @@ describe('useLogCache', () => {
       await result.current.refreshLog();
     });
 
-    expect(svnApi.log).toHaveBeenCalledWith('C:/repo', 200, undefined, undefined, true);
+    expect(svnApi.log).toHaveBeenCalledWith(
+      'C:/repo',
+      200,
+      undefined,
+      undefined,
+      true,
+      expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
     expect(cache.get('C:/repo')).toBeUndefined();
     expect(cache.get(logCacheKey('C:/repo', 200, true))).toMatchObject({
       path: 'C:/repo',

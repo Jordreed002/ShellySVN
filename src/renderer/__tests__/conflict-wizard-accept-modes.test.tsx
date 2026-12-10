@@ -119,15 +119,18 @@ describe('conflict wizard accept modes, previews, and batch resolution (#55)', (
       fireEvent.click(screen.getByRole('button', { name: /Open Built-in Merge Editor/ }));
     openEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Defer' }));
-    await screen.findByText('Conflict 2 of 2');
-    openEditor();
-    await screen.findByRole('button', { name: 'Use All Mine' });
+    expect(screen.getByText('Conflict 2 of 2')).toBeInTheDocument();
+    await act(async () => {
+      openEditor();
+    });
 
     await act(async () => finishA({ success: true, content: aConflict }));
     expect(screen.queryByText('A mine')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Use All Mine' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save Merged File' }));
-    await waitFor(() => expect(resolve).toHaveBeenCalledWith(b, 'working'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Merged File' }));
+    });
+    expect(resolve).toHaveBeenCalledWith(b, 'working');
     expect(writeFile).toHaveBeenCalledExactlyOnceWith(b, 'B mine');
   });
 
@@ -164,13 +167,15 @@ describe('conflict wizard accept modes, previews, and batch resolution (#55)', (
       content: `${conflictRegion('first mine', 'first theirs')}\n${remaining}`,
     });
     openMergeWizard(['src/app.ts']);
-    fireEvent.click(screen.getByRole('button', { name: /Open Built-in Merge Editor/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Use Mine', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save Merged File' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Open Built-in Merge Editor/ }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Use Mine', exact: true }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Merged File' }));
+    });
 
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Save Merged File' })).not.toBeInTheDocument()
-    );
+    expect(screen.queryByRole('button', { name: 'Save Merged File' })).not.toBeInTheDocument();
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: 'Save Draft' }));
     expect(writeFile).toHaveBeenCalledExactlyOnceWith('src/app.ts', `first mine\n${remaining}`);
     expect(resolve).not.toHaveBeenCalled();

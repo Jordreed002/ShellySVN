@@ -226,7 +226,9 @@ describe('LogViewer — log search surface', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show changes for r122' }));
 
-    expect(window.api.svn.diff).toHaveBeenCalledWith('/wc/repo', '122');
+    expect(window.api.svn.diff).toHaveBeenCalledWith(
+      '/wc/repo', '122', expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
     await waitFor(() => {
       expect(screen.getByText(/r121 → r122/)).toBeTruthy();
     });
@@ -250,7 +252,9 @@ describe('LogViewer — log search surface', () => {
     );
 
     fireEvent.keyDown(list, { key: 'Enter' });
-    expect(window.api.svn.diff).toHaveBeenCalledWith('/wc/repo', '122');
+    expect(window.api.svn.diff).toHaveBeenCalledWith(
+      '/wc/repo', '122', expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
   });
 
   it('shows changes from the detail pane too', async () => {
@@ -260,7 +264,9 @@ describe('LogViewer — log search surface', () => {
     fireEvent.click(screen.getByText('Refactor log viewer'));
     fireEvent.click(screen.getByRole('button', { name: /^Show changes$/i }));
 
-    expect(window.api.svn.diff).toHaveBeenCalledWith('/wc/repo', '123');
+    expect(window.api.svn.diff).toHaveBeenCalledWith(
+      '/wc/repo', '123', expect.objectContaining({ subscribeAbort: expect.any(Function) })
+    );
     await waitFor(() => {
       expect(screen.getByText(/r122 → r123/)).toBeTruthy();
     });

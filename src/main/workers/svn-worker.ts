@@ -3,6 +3,12 @@ import { readdir, stat } from 'fs/promises';
 import { parentPort } from 'worker_threads';
 
 import type { SvnStatusChar } from '@shared/types';
+import {
+  getWorstSvnStatus,
+  isCountedFolderChange,
+  normalizeStatusPath,
+} from '@shared/svn-status-folders';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 import { runResolvedSvn } from '../services/svn-runner';
 import {
   parseSvnBlameXml,
@@ -13,10 +19,13 @@ import {
 import { parseDiffStreaming } from '../utils/diff-parser';
 import { parseRepositoryListing } from '../svn/list-parser';
 import { escapeLocalPegTargets } from '../utils/svn-targets';
+import { collectStatusUnicodeWarnings } from '../utils/svn-status-warnings';
 import { parseSvnStatusEntriesXml } from '../utils/svn-xml';
+import { runWorkingCopyHealth } from './svn-health';
 import type {
   BlamePayload,
   CatPayload,
+  DeepStatusWorkerResult,
   DiffPayload,
   DiffUrlsPayload,
   FolderSizesPayload,
@@ -55,8 +64,10 @@ function parseSvnStatusXml(xml: string, baseDir: string): FsSvnStatusResult {
   const directStatus: FsSvnStatusResult['directStatus'] = {};
   const allEntries: FsSvnStatusResult['allEntries'] = [];
 
-  for (const entry of parseSvnStatusEntriesXml(xml)) {
-    const status = mapStatus(entry.item);
+  for (const entry of parseSvnStatusEntriesXml(xml, true)) {
+    let status = mapStatus(entry.item);
+    if (entry.treeConflicted || entry.props === 'conflicted') status = 'C';
+    else if (status === ' ' && entry.props === 'modified') status = 'M';
     const fullPath = normalize(isAbsolute(entry.path) ? entry.path : join(baseDir, entry.path));
     const fileName = basename(fullPath);
 
@@ -119,14 +130,52 @@ async function runSvnXml(
   }
 }
 
-async function runDeepStatus(job: WorkerJobMessage<'svn:deepStatus'>): Promise<FsSvnStatusResult> {
+async function runDeepStatus(
+  job: WorkerJobMessage<'svn:deepStatus'>
+): Promise<DeepStatusWorkerResult> {
+  const { dirPath } = job.payload;
   const xml = await runSvnXml(
     job.id,
-    ['status', '--xml', '--depth=infinity', job.payload.dirPath],
+    ['status', '--xml', '--depth=infinity', dirPath],
     job.payload,
-    job.payload.dirPath
+    dirPath
   );
-  return parseSvnStatusXml(xml, job.payload.dirPath);
+  const directStatus: FsSvnStatusResult['directStatus'] = {};
+  const allEntries: FsSvnStatusResult['allEntries'] = [];
+  const folderSummaries: NonNullable<DeepStatusWorkerResult['folderSummaries']> = {};
+  const baseDir = normalize(dirPath);
+  const scope = `${normalizeStatusPath(baseDir)}/`;
+  const workingCopy = parseWorkingCopyStatusXml(xml, dirPath, (entry, workingRevision) => {
+    if (!entry.path) return;
+    const fullPath = normalize(isAbsolute(entry.path) ? entry.path : join(baseDir, entry.path));
+    const status = entry.status === ' ' && entry.propsStatus === 'M' ? 'M' : entry.status;
+    const revision = entry.revision ?? workingRevision;
+    const summary = { status, revision, author: entry.author };
+    allEntries.push({ ...summary, fullPath });
+    if (dirname(fullPath) === baseDir) directStatus[basename(fullPath)] = summary;
+
+    const pathKey = normalizeStatusPath(fullPath);
+    if (!pathKey.startsWith(scope)) return;
+    const separator = pathKey.indexOf('/', scope.length);
+    if (separator === -1) return;
+    const child = pathKey.slice(0, separator);
+    const aggregate = (folderSummaries[child] ??= { status: ' ', changeCount: 0 });
+    aggregate.status = getWorstSvnStatus(aggregate.status, status);
+    if (isCountedFolderChange(status)) aggregate.changeCount += 1;
+  });
+  if (workingCopy.parseError) throw new Error(workingCopy.parseError);
+  const warnings = await collectStatusUnicodeWarnings(allEntries.map((entry) => entry.fullPath));
+  // Both projections retain decoded XML strings and their own entry objects.
+  const estimatedBytes = 1024 + xml.length * 4 + allEntries.length * 768;
+  return {
+    directStatus,
+    allEntries,
+    folderSummaries,
+    workingCopy: warnings ? { ...workingCopy, unicodeWarnings: warnings } : workingCopy,
+    ...(warnings ? { unicodeWarnings: warnings } : {}),
+    summary: summarizeSvnStatus(workingCopy.entries),
+    estimatedBytes,
+  };
 }
 
 async function runFsStatus(job: WorkerJobMessage<'svn:fsStatus'>): Promise<FsSvnStatusResult> {
@@ -233,8 +282,7 @@ async function runLog(job: WorkerJobMessage<'svn:log'>) {
   if (payload.useMergeHistory) {
     args.push('--use-merge-history');
   }
-  if (payload.stopOnCopy) args.push('--stop-on-copy');
-  if (payload.strictNodeHistory) args.push('--strict');
+  if (payload.stopOnCopy || payload.strictNodeHistory) args.push('--stop-on-copy');
   if (payload.includeAllRevisionProperties) {
     args.push('--with-all-revprops');
   } else {
@@ -386,6 +434,21 @@ parentPort?.on('message', (message: WorkerParentMessage) => {
       if (message.name === 'svn:deepStatus') {
         const result = await runDeepStatus(message as WorkerJobMessage<'svn:deepStatus'>);
         parentPort?.postMessage({ type: 'result', id: message.id, result });
+        return;
+      }
+
+      if (message.name === 'svn:workingCopyHealth') {
+        const { payload, id } = message as WorkerJobMessage<'svn:workingCopyHealth'>;
+        const controller = new AbortController();
+        runningControllers.set(id, controller);
+        try {
+          if (cancelledJobs.has(id)) controller.abort();
+          const result = await runWorkingCopyHealth(payload, controller.signal);
+          parentPort?.postMessage({ type: 'result', id, result });
+        } finally {
+          runningControllers.delete(id);
+          cancelledJobs.delete(id);
+        }
         return;
       }
 

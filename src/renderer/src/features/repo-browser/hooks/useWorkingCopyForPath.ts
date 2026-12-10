@@ -31,6 +31,7 @@ import type {
 import { buildWorkingCopyState, indexStatusByPath, resolveScope } from '../adapters';
 import { deriveProblems } from '../problemDerivation';
 import type { RepoProblem, RepoScope, WorkingCopyState } from '../types';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import {
   createLocalToRepoPath,
   describeError,
@@ -199,8 +200,9 @@ export function useWorkingCopyForPath(
 
   const statusQuery = useQuery({
     queryKey: workingCopyStatusQueryKey(deferredStatusPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     queryFn: ({ signal }): Promise<SvnStatusResult> =>
-      window.api.svn.status(deferredStatusPath, { signal }),
+      window.api.svn.status(deferredStatusPath, svnReadCancellation(signal)),
     enabled: canResolve && includeStatus && deferredStatusPath.length > 0,
     staleTime: REPO_BROWSER_STATUS_STALE_TIME_MS,
     gcTime: REPO_BROWSER_GC_TIME_MS,
@@ -241,7 +243,7 @@ export function useWorkingCopyForPath(
         headRevision,
         baseRevision + 1,
         false,
-        { signal }
+        svnReadCancellation(signal)
       );
       return result?.entries?.length ?? 0;
     },

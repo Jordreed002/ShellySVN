@@ -1,3 +1,4 @@
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { Popover } from './Popover';
 import { useQuery } from '@tanstack/react-query';
@@ -78,7 +79,7 @@ export function RevisionGraph({ isOpen, path, onClose }: RevisionGraphProps) {
     queryKey: svnLogMergeHistory(path),
     queryFn: async ({ signal }) =>
       assertSuccessfulSvnRead(
-        await window.api.svn.log(path, 200, undefined, undefined, true, { signal })
+        await window.api.svn.log(path, 200, undefined, undefined, true, svnReadCancellation(signal))
       ),
     enabled: isOpen && !!path,
   });

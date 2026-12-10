@@ -140,6 +140,16 @@ export interface SvnStatusResult {
   unicodeWarnings?: UnicodePathWarnings;
 }
 
+export type SvnStatusProblemKind = 'text-conflict' | 'tree-conflict' | 'missing' | 'stale-lock';
+
+/** Small status projection for surfaces that only display working-copy counts. */
+export interface SvnStatusSummary {
+  changes: number;
+  conflicts: number;
+  hasMissing: boolean;
+  problems: Record<SvnStatusProblemKind, number>;
+}
+
 export interface WorkingCopyUpgradeStatus {
   path: string;
   required: boolean;
@@ -521,6 +531,7 @@ export interface DirectoryInfo {
 
 export type SvnChannels = {
   'svn:status': (path: string) => SvnStatusResult;
+  'svn:statusSummary': (path: string) => SvnStatusSummary;
   'svn:statusRemote': (path: string) => SvnStatusResult;
   'svn:workingCopyUpgradeStatus': (path: string) => WorkingCopyUpgradeStatus;
   'svn:upgradeWorkingCopy': (path: string) => { success: boolean; output?: string; error?: string };
@@ -1630,6 +1641,11 @@ export interface SvnListResult {
   commandError?: SvnCommandErrorDetails;
 }
 
+export interface SvnAffectedPathCount {
+  descendants: number;
+  complete: boolean;
+}
+
 // ============================================
 // SVN Patch Types
 // ============================================
@@ -1709,6 +1725,8 @@ export interface FsStatusResult {
     [filename: string]: { status: SvnStatusChar; revision?: number; author?: string };
   };
   allEntries: { status: SvnStatusChar; fullPath: string; revision?: number; author?: string }[];
+  /** Descendant status and counts for immediate child folders. */
+  folderSummaries?: Record<string, { status: SvnStatusChar; changeCount: number }>;
   /**
    * Unicode path problems (NFC/NFD mismatches, case collisions) detected during
    * the scan. Detection and reporting only — nothing is renamed. Absent when
@@ -1731,7 +1749,6 @@ export interface DeepStatusProgress {
 export interface DirectoryMetadataResult {
   parentPath: string | null;
   isVersioned: boolean;
-  statusData: FsStatusResult;
   svnInfo: SvnInfoResult | null;
   workingCopyUpgradeStatus: WorkingCopyUpgradeStatus | null;
   workingCopyContext: SvnWorkingCopyContext | null;
@@ -1766,6 +1783,8 @@ export interface LocalStatusServerInfo {
 
 export interface CancellableRequestOptions {
   signal?: AbortSignal;
+  /** Registers a renderer-side abort callback across Electron's context bridge. */
+  subscribeAbort?: (abort: () => void) => () => void;
 }
 
 interface SvnUpdateResult {
@@ -1872,6 +1891,7 @@ export interface ElectronAPI {
       password: string
     ) => Promise<SvnCredentialVerifyResult>;
     status: (path: string, options?: CancellableRequestOptions) => Promise<SvnStatusResult>;
+    statusSummary: (path: string, options?: CancellableRequestOptions) => Promise<SvnStatusSummary>;
     statusRemote: (path: string, options?: CancellableRequestOptions) => Promise<SvnStatusResult>;
     workingCopyUpgradeStatus: (path: string) => Promise<WorkingCopyUpgradeStatus>;
     upgradeWorkingCopy: (
@@ -2201,6 +2221,11 @@ export interface ElectronAPI {
       depth?: 'empty' | 'files' | 'immediates' | 'infinity',
       authSessionId?: string
     ) => Promise<SvnListResult>;
+    countAffectedPaths: (
+      url: string,
+      revision: string,
+      options?: CancellableRequestOptions
+    ) => Promise<SvnAffectedPathCount>;
     patch: {
       create: (
         paths: string[],
@@ -2228,7 +2253,10 @@ export interface ElectronAPI {
       update: (workingCopyPath: string, externalPath?: string) => Promise<SvnMutationResult>;
     };
     diagnostics: (workingCopyPath: string) => Promise<RepoDiagnostics>;
-    workingCopyHealth: (workingCopyPath: string) => Promise<WorkingCopyHealthReport>;
+    workingCopyHealth: (
+      workingCopyPath: string,
+      options?: CancellableRequestOptions
+    ) => Promise<WorkingCopyHealthReport>;
     /**
      * Run a fix-wizard repair plan (restore missing files, complete
      * missing/incomplete directories, drop directories from the checkout).
@@ -2316,6 +2344,7 @@ export interface ElectronAPI {
     getParent: (path: string) => Promise<string | null>;
     getStatus: (path: string) => Promise<FsStatusResult>;
     getDeepStatus: (path: string) => Promise<FsStatusResult>;
+    invalidateStatusSnapshot: (path: string) => Promise<void>;
     onDeepStatusProgress: (callback: (progress: DeepStatusProgress) => void) => () => void;
     applyStatus: (
       files: FileInfo[],
@@ -3183,6 +3212,8 @@ export interface WorkingCopyHealthIssue {
   title: string;
   detail: string;
   paths: string[];
+  /** Total affected paths when paths contains only a sample. */
+  affectedPathCount?: number;
 }
 
 export interface WorkingCopyHealthReport {

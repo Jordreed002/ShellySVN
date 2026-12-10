@@ -218,7 +218,7 @@ export function StatusBar() {
   const { data: info } = useWorkingCopyInfo(activeRepo);
 
   /* ── the rail's queries, reused by key so nothing is read twice ────────── */
-  const overview = useWorkingCopyOverview(recentRepos);
+  const overview = useWorkingCopyOverview(recentRepos, activeRepo);
   const presenceByPath = new Map<string, SidebarPresence>(
     recentRepos.map((repo) => [repo, overview.get(repo)?.presence ?? 'unknown'])
   );

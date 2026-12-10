@@ -295,6 +295,7 @@ export function CommitDialog({ isOpen, workingCopyPath, onClose, onSubmit }: Com
     isLoadingStatus,
     files,
     refetch,
+    refreshStatus,
     aiSuggestions,
     templateRecommendations,
     autocompleteOptions,
@@ -613,7 +614,7 @@ export function CommitDialog({ isOpen, workingCopyPath, onClose, onSubmit }: Com
                       </select>
                       <button
                         type="button"
-                        onClick={() => refetch()}
+                        onClick={() => void refreshStatus()}
                         className="btn-icon-sm"
                         title="Refresh"
                         aria-label="Refresh file list"

@@ -159,7 +159,7 @@ describe('CommitDialog message/diff tabs and collapsible sidebar', () => {
       expect(diff).toHaveBeenCalledWith(
         '/repo/src/app.ts',
         undefined,
-        expect.objectContaining({ signal: expect.any(AbortSignal) })
+        expect.objectContaining({ subscribeAbort: expect.any(Function) })
       )
     );
   });

@@ -8,6 +8,7 @@ import type {
   DeepStatusProgress,
   DirectoryMetadataResult,
   FileInfo,
+  FsStatusResult,
   SvnStatusChar,
 } from '@shared/types';
 import { MAX_FILE_PREVIEW_SIZE_BYTES, MAX_FILE_WRITE_SIZE_BYTES } from '@shared/constants';
@@ -18,8 +19,8 @@ import {
   assertSanitizedPath,
   realpathOfLongestExistingPrefixAsync,
 } from '../utils/path-guard';
-import { resolveSvnExecution, runSvnText } from '../services/svn-executor';
-import { getWorkerFsStatus } from '../services/svn-status-worker';
+import { runSvnText } from '../services/svn-executor';
+import { getWorkerDeepStatus, getWorkerFsStatus } from '../services/svn-status-worker';
 import {
   classifyWorkingCopyUpgradeError,
   getInfo,
@@ -28,6 +29,7 @@ import {
 import { getStatusService } from '../services/status-service';
 import { getSharedWorkerPool } from '../workers/WorkerPool';
 import { sendToRenderer } from '../utils/safe-renderer-send';
+import { isNotAWorkingCopyError } from '../utils/svn-errors';
 
 const { readdir, stat, copyFile: fsCopyFile, writeFile: fsWriteFile, mkdir, readFile } = fs;
 
@@ -64,20 +66,6 @@ const STATUS_PRIORITY: Record<SvnStatusChar, number> = {
 
 function getWorstStatus(a: SvnStatusChar, b: SvnStatusChar): SvnStatusChar {
   return STATUS_PRIORITY[a] >= STATUS_PRIORITY[b] ? a : b;
-}
-
-/**
- * Get SVN status with configurable depth
- */
-async function getSvnStatus(
-  dirPath: string,
-  depth: 'empty' | 'files' | 'immediates' | 'infinity' = 'immediates'
-): Promise<{ directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }> {
-  try {
-    return getWorkerFsStatus(dirPath, depth);
-  } catch {
-    return { directStatus: {}, allEntries: [] };
-  }
 }
 
 /**
@@ -206,20 +194,23 @@ export function applySvnStatusToFiles(
 export const MAX_BACKGROUND_STATUS_SCAN_CONCURRENCY = 2;
 export const FOLDER_SIZE_WORKER_TIMEOUT_MS = 30_000;
 
+const DIRECTORY_METADATA_TIMEOUT_MS = 15_000;
 const EMPTY_STATUS_RESULT = { directStatus: {}, allEntries: [] };
 
-// Track active background scans
-const activeScans = new Map<string, AbortController>();
-const activeScanProgress = new Map<string, (progress: DeepStatusProgress) => void>();
+const sharedDeepScans = new Map<string, QueuedDeepScan>();
 let activeScanCount = 0;
 
 interface QueuedDeepScan {
   dirPath: string;
   jobId: string;
+  generation: number;
   controller: AbortController;
   startedAt: number;
-  onProgress?: (progress: DeepStatusProgress) => void;
-  resolve: (result: { directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }) => void;
+  listeners: Set<(progress: DeepStatusProgress) => void>;
+  lastProgress?: DeepStatusProgress;
+  result: Promise<FsStatusResult>;
+  resolve: (result: FsStatusResult) => void;
+  reject: (error: unknown) => void;
 }
 
 async function getDirectoryMetadata(
@@ -232,36 +223,35 @@ async function getDirectoryMetadata(
     return {
       parentPath,
       isVersioned: false,
-      statusData: EMPTY_STATUS_RESULT,
       svnInfo: null,
       workingCopyUpgradeStatus: null,
       workingCopyContext: null,
     };
   }
 
+  const signal = AbortSignal.timeout(DIRECTORY_METADATA_TIMEOUT_MS);
   let svnInfo: DirectoryMetadataResult['svnInfo'] = null;
-  let isVersionedResult = false;
-  let workingCopyUpgradeStatus: DirectoryMetadataResult['workingCopyUpgradeStatus'] = null;
+  let workingCopyUpgradeStatus: NonNullable<DirectoryMetadataResult['workingCopyUpgradeStatus']>;
 
   try {
-    svnInfo = await getInfo(dirPath);
-    isVersionedResult = true;
+    svnInfo = await getInfo(dirPath, signal);
     workingCopyUpgradeStatus = { path: dirPath, required: false };
   } catch (error) {
     // `getWorkingCopyUpgradeStatus` would run the same `svn info` again; the
     // error we already have answers the question, so classify it in-process.
+    signal.throwIfAborted();
     workingCopyUpgradeStatus = classifyWorkingCopyUpgradeError(dirPath, error);
+    if (workingCopyUpgradeStatus.error) throw error;
   }
 
-  const [statusData, workingCopyContext] = await Promise.all([
-    isVersionedResult ? getSvnStatus(dirPath, 'immediates') : Promise.resolve(EMPTY_STATUS_RESULT),
-    !svnInfo || !hasFiles ? getWorkingCopyContext(dirPath) : Promise.resolve(null),
-  ]);
+  const workingCopyContext =
+    !workingCopyUpgradeStatus.required && (!svnInfo || !hasFiles)
+      ? await getWorkingCopyContext(dirPath, signal)
+      : null;
 
   return {
     parentPath,
-    isVersioned: isVersionedResult,
-    statusData,
+    isVersioned: svnInfo !== null,
     svnInfo,
     workingCopyUpgradeStatus,
     workingCopyContext,
@@ -323,6 +313,7 @@ function flushWatchEvents(subscription: OwnedWatcher, displayPath: string): void
   subscription.pending = undefined;
   if (!pending) return;
 
+  getStatusService().invalidatePath(subscription.path);
   if (
     !sendToRenderer(subscription.owner, 'fs:watch:change', {
       path: displayPath,
@@ -426,7 +417,9 @@ function emitDeepStatusProgress(
   phase: DeepStatusProgress['phase'],
   overrides: Partial<Pick<DeepStatusProgress, 'filesFound' | 'error'>> = {}
 ) {
-  queued.onProgress?.(createDeepStatusProgress(queued, phase, overrides));
+  const progress = createDeepStatusProgress(queued, phase, overrides);
+  queued.lastProgress = progress;
+  for (const listener of queued.listeners) listener(progress);
 }
 
 function createDeepStatusProgressSender(
@@ -441,33 +434,15 @@ function createDeepStatusProgressSender(
 }
 
 function cancelDeepScan(dirPath: string) {
-  const controller = activeScans.get(dirPath);
-  if (controller) {
-    controller.abort();
-    const pool = getSharedWorkerPool();
-    pool.cancel(`deep-status:${dirPath}`);
-    const onProgress = activeScanProgress.get(dirPath);
-    onProgress?.({
-      path: dirPath,
-      jobId: `deep-status:${dirPath}`,
-      phase: 'cancelled',
-      activeScans: activeScanCount,
-      queuedScans: queuedScans.length,
-      elapsedMs: 0,
-    });
-    activeScans.delete(dirPath);
-    activeScanProgress.delete(dirPath);
-  }
-
-  for (let index = queuedScans.length - 1; index >= 0; index--) {
-    const queued = queuedScans[index];
-    if (queued.dirPath === dirPath) {
-      const pool = getSharedWorkerPool();
-      pool.cancel(queued.jobId);
-      queuedScans.splice(index, 1);
-      emitDeepStatusProgress(queued, 'cancelled');
-      queued.resolve(EMPTY_STATUS_RESULT);
-    }
+  const scan = sharedDeepScans.get(dirPath);
+  if (!scan) return;
+  sharedDeepScans.delete(dirPath);
+  scan.controller.abort();
+  const index = queuedScans.indexOf(scan);
+  if (index !== -1) {
+    queuedScans.splice(index, 1);
+    emitDeepStatusProgress(scan, 'cancelled');
+    scan.resolve(EMPTY_STATUS_RESULT);
   }
 }
 
@@ -481,9 +456,6 @@ function startQueuedScans() {
     }
 
     activeScanCount++;
-    if (queued.onProgress) {
-      activeScanProgress.set(queued.dirPath, queued.onProgress);
-    }
     void runDeepScan(queued);
   }
 }
@@ -496,48 +468,28 @@ async function runDeepScan(queued: QueuedDeepScan) {
   progressInterval.unref?.();
 
   try {
-    const { svnCommand, context } = await resolveSvnExecution();
+    const result = await getWorkerDeepStatus(queued.dirPath, queued.controller.signal);
 
     if (queued.controller.signal.aborted) {
       emitDeepStatusProgress(queued, 'cancelled');
       queued.resolve(EMPTY_STATUS_RESULT);
       return;
     }
-
-    const pool = getSharedWorkerPool();
-    const result = await pool.run(
-      'svn:deepStatus',
-      {
-        dirPath: queued.dirPath,
-        svnCommand,
-        context,
-      },
-      {
-        id: queued.jobId,
-        priority: 'background',
-      }
-    );
-
     emitDeepStatusProgress(queued, 'complete', { filesFound: result.allEntries.length });
     queued.resolve(result);
   } catch (error) {
     if (queued.controller.signal.aborted) {
       emitDeepStatusProgress(queued, 'cancelled');
+      queued.resolve(EMPTY_STATUS_RESULT);
     } else {
       emitDeepStatusProgress(queued, 'error', {
         error: error instanceof Error ? error.message : String(error || ''),
       });
+      queued.reject(error);
     }
-    queued.resolve(EMPTY_STATUS_RESULT);
   } finally {
     clearInterval(progressInterval);
     activeScanCount = Math.max(0, activeScanCount - 1);
-    if (activeScans.get(queued.dirPath) === queued.controller) {
-      activeScans.delete(queued.dirPath);
-    }
-    if (queued.onProgress && activeScanProgress.get(queued.dirPath) === queued.onProgress) {
-      activeScanProgress.delete(queued.dirPath);
-    }
     startQueuedScans();
   }
 }
@@ -548,33 +500,45 @@ async function runDeepScan(queued: QueuedDeepScan) {
 export async function startDeepScan(
   dirPath: string,
   onProgress?: (progress: DeepStatusProgress) => void
-): Promise<{
-  directStatus: SvnStatusMap;
-  allEntries: SvnStatusEntry[];
-}> {
+): Promise<FsStatusResult> {
+  const tracked = getStatusService().trackScan(dirPath);
+  const existing = sharedDeepScans.get(dirPath);
+  if (existing?.generation === tracked.generation) {
+    tracked.release();
+    if (onProgress) {
+      existing.listeners.add(onProgress);
+      if (existing.lastProgress) onProgress(existing.lastProgress);
+    }
+    return existing.result;
+  }
+
   cancelDeepScan(dirPath);
 
   const controller = new AbortController();
   const jobId = `deep-status:${dirPath}`;
-  activeScans.set(dirPath, controller);
   const startedAt = Date.now();
 
-  const result = new Promise<{ directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }>(
-    (resolve) => {
-      const queued: QueuedDeepScan = {
-        dirPath,
-        jobId,
-        controller,
-        startedAt,
-        onProgress,
-        resolve,
-      };
-      queuedScans.push(queued);
-      emitDeepStatusProgress(queued, 'queued');
-      startQueuedScans();
-    }
-  );
-
+  const listeners = new Set(onProgress ? [onProgress] : []);
+  const { promise, resolve, reject } = Promise.withResolvers<FsStatusResult>();
+  const result = promise.finally(() => {
+    if (sharedDeepScans.get(dirPath)?.result === result) sharedDeepScans.delete(dirPath);
+    tracked.release();
+  });
+  const queued: QueuedDeepScan = {
+    dirPath,
+    jobId,
+    generation: tracked.generation,
+    controller,
+    startedAt,
+    listeners,
+    result,
+    resolve,
+    reject,
+  };
+  sharedDeepScans.set(dirPath, queued);
+  queuedScans.push(queued);
+  emitDeepStatusProgress(queued, 'queued');
+  startQueuedScans();
   return result;
 }
 
@@ -582,7 +546,7 @@ export function getBackgroundStatusScanStateForTests() {
   return {
     activeScanCount,
     queuedScanCount: queuedScans.length,
-    activePaths: Array.from(activeScans.keys()),
+    activePaths: Array.from(sharedDeepScans.keys()),
   };
 }
 
@@ -767,30 +731,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     'fs:getDirectoryMetadata',
-    async (_, path: string, hasFiles?: boolean): Promise<DirectoryMetadataResult> => {
-      try {
-        return getDirectoryMetadata(
-          await assertApprovedFsPath(path, 'Directory metadata'),
-          hasFiles
-        );
-      } catch (error) {
-        if (
-          (error instanceof Error ? error.message : String(error)).includes(
-            'selected through ShellySVN'
-          )
-        )
-          throw error;
-        console.error('[FS] Directory metadata error:', error);
-        return {
-          parentPath: null,
-          isVersioned: false,
-          statusData: EMPTY_STATUS_RESULT,
-          svnInfo: null,
-          workingCopyUpgradeStatus: null,
-          workingCopyContext: null,
-        };
-      }
-    }
+    async (_, path: string, hasFiles?: boolean): Promise<DirectoryMetadataResult> =>
+      getDirectoryMetadata(await assertApprovedFsPath(path, 'Directory metadata'), hasFiles)
   );
 
   // Get parent directory
@@ -806,16 +748,25 @@ export function registerFsHandlers(): void {
 
   // Shallow SVN status (fast, --depth=immediates)
   ipcMain.handle('fs:getStatus', async (_, path: string) => {
+    if (path === 'DRIVES://') return EMPTY_STATUS_RESULT;
+    let approvedPath: string;
     try {
-      // Don't get SVN status for drives list
-      if (path === 'DRIVES://') {
-        return { directStatus: {}, allEntries: [] };
-      }
-      return getSvnStatus(await assertApprovedFsPath(path, 'SVN status'), 'immediates');
+      approvedPath = await assertApprovedFsPath(path, 'SVN status');
     } catch (error) {
       console.error('[FS] Status error:', error);
-      return { directStatus: {}, allEntries: [] };
+      return EMPTY_STATUS_RESULT;
     }
+    try {
+      return await getWorkerFsStatus(approvedPath);
+    } catch (error) {
+      if (isNotAWorkingCopyError(error)) return EMPTY_STATUS_RESULT;
+      throw error;
+    }
+  });
+
+  ipcMain.handle('fs:invalidateStatusSnapshot', async (_, path: string) => {
+    const approvedPath = await assertApprovedFsPath(path, 'Invalidate SVN status snapshot');
+    getStatusService().invalidatePath(approvedPath);
   });
 
   // Deep SVN status (slower, --depth=infinity) for folder aggregation
@@ -845,11 +796,11 @@ export function registerFsHandlers(): void {
         approvedPath,
         createDeepStatusProgressSender(event.sender, approvedPath)
       );
-      statusService.setDeepStatus(approvedPath, result);
+      if (result === EMPTY_STATUS_RESULT) throw new Error('Folder status scan cancelled');
       return result;
     } catch (error) {
       console.error('[FS] Deep status error:', error);
-      return { directStatus: {}, allEntries: [] };
+      throw error;
     }
   });
 

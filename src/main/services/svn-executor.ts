@@ -266,9 +266,21 @@ export function endSvnNetworkSuspend(): void {
   for (const release of waiters) release();
 }
 
-export function waitForSvnNetworkGate(): Promise<void> {
+export async function waitForSvnNetworkGate(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   if (!svnNetworkSuspended) return Promise.resolve();
-  return new Promise<void>((resolve) => networkGateWaiters.add(resolve));
+  return new Promise<void>((resolve, reject) => {
+    const resume = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    };
+    const abort = () => {
+      networkGateWaiters.delete(resume);
+      reject(signal?.reason);
+    };
+    networkGateWaiters.add(resume);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
 }
 
 /**
@@ -285,12 +297,9 @@ async function runWithNetworkGate<T>(
     return execute(options.signal);
   }
 
-  await waitForSvnNetworkGate();
-
   const externalSignal = options.signal;
-  if (externalSignal?.aborted) {
-    return execute(externalSignal);
-  }
+  await waitForSvnNetworkGate(externalSignal);
+  externalSignal?.throwIfAborted();
 
   // Every repository-bound operation gets a composite signal the gate can
   // abort — including callers that provided no signal of their own.

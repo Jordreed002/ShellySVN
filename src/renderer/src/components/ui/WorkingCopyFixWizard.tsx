@@ -16,6 +16,7 @@
  * progress for the four repair steps.
  */
 
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -124,7 +125,8 @@ export function WorkingCopyFixWizard({
 
   const statusQuery = useQuery({
     queryKey: svnStatus(workingCopyPath),
-    queryFn: () => window.api.svn.status(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    queryFn: ({ signal }) => window.api.svn.status(workingCopyPath, svnReadCancellation(signal)),
     enabled: isOpen,
     staleTime: 30_000,
   });

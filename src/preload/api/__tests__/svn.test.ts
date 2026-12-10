@@ -72,6 +72,7 @@ describe('SVN preload IPC contract', () => {
     ['cat', () => api.cat('repo/file', '4'), ['svn:cat', 'repo/file', '4', undefined]],
     ['status', () => api.status('/wc'), ['svn:status', '/wc', undefined]],
     ['remote status', () => api.statusRemote('/wc'), ['svn:statusRemote', '/wc', undefined]],
+    ['status summary', () => api.statusSummary('/wc'), ['svn:statusSummary', '/wc', undefined]],
     [
       'upgrade status',
       () => api.workingCopyUpgradeStatus('/wc'),
@@ -394,6 +395,11 @@ describe('SVN preload IPC contract', () => {
       ['svn:list', 'https://repo', '7', 'files', credentials],
     ],
     [
+      'bounded affected-path count',
+      () => api.countAffectedPaths('https://repo', '7'),
+      ['svn:countAffectedPaths', 'https://repo', '7', undefined],
+    ],
+    [
       'patch create',
       () => api.patch.create(['/wc/a'], '/tmp/a.patch'),
       ['svn:patch:create', ['/wc/a'], '/tmp/a.patch'],
@@ -544,5 +550,48 @@ describe('SVN preload IPC contract', () => {
     expect(invoke).toHaveBeenCalledWith('svn:cancelWorkerJob', workerJobId);
     finishRead?.();
     await read;
+  });
+
+  it('uses the bridged abort subscription without a native AbortSignal', async () => {
+    let abort: (() => void) | undefined;
+    let complete: ((value: unknown) => void) | undefined;
+    const unsubscribe = vi.fn();
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'svn:cat')
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      return Promise.resolve({ success: true });
+    });
+
+    const read = api.cat('/wc/a', undefined, {
+      subscribeAbort: (callback) => {
+        abort = callback;
+        return unsubscribe;
+      },
+    });
+    const workerJobId = invoke.mock.calls[0][3];
+    abort?.();
+    expect(invoke).toHaveBeenCalledWith('svn:cancelWorkerJob', workerJobId);
+    complete?.({ path: '/wc/a', content: '', isBinary: false });
+    await read;
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('keeps bridged log cancellation functions out of IPC payloads', async () => {
+    await api.log('/wc', 100, undefined, undefined, false, {
+      stopOnCopy: true,
+      subscribeAbort: () => () => undefined,
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      'svn:log',
+      '/wc',
+      100,
+      undefined,
+      undefined,
+      false,
+      expect.any(String),
+      { stopOnCopy: true }
+    );
   });
 });

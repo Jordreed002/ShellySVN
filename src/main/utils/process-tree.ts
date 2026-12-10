@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 
-const DEFAULT_GRACE_MS = 2_000;
+export const PROCESS_TERMINATION_GRACE_MS = 2_000;
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -33,16 +33,28 @@ function taskkill(pid: number, force: boolean): Promise<void> {
   });
 }
 
+export async function forceTerminateProcessTree(pid: number): Promise<void> {
+  if (process.platform === 'win32') {
+    await taskkill(pid, true);
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // The process group already exited.
+  }
+}
+
 export async function terminateProcessTree(
   child: Pick<ChildProcess, 'pid' | 'exitCode' | 'killed'>,
-  graceMs = DEFAULT_GRACE_MS
+  graceMs = PROCESS_TERMINATION_GRACE_MS
 ): Promise<void> {
   const pid = child.pid;
   if (!pid || child.exitCode !== null) return;
   if (process.platform === 'win32') {
     await taskkill(pid, false);
     await delay(graceMs);
-    if (child.exitCode === null) await taskkill(pid, true);
+    if (child.exitCode === null) await forceTerminateProcessTree(pid);
     return;
   }
   try {
@@ -51,11 +63,5 @@ export async function terminateProcessTree(
     return;
   }
   await delay(graceMs);
-  if (processGroupAlive(pid)) {
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {
-      // The process group exited between the liveness check and the signal.
-    }
-  }
+  if (processGroupAlive(pid)) await forceTerminateProcessTree(pid);
 }

@@ -7,8 +7,14 @@
  *    checkouts on screen, nothing may be attributed to "the first one".
  */
 
-import { describe, expect, it } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createElement, type ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import type { SvnShelveListResult, SvnStatusEntry, SvnStatusResult } from '@shared/types';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
+
+import { invalidateAfterSvnMutation } from '@renderer/utils/mutationInvalidation';
 
 import {
   buildRailShelves,
@@ -17,6 +23,7 @@ import {
   formatShelfAge,
   reconcileOverviewProblems,
   summarizeProblems,
+  useWorkingCopyOverview,
   type WorkingCopySummary,
 } from '../sidebarData';
 
@@ -25,6 +32,102 @@ const statusEntry = (over: Partial<SvnStatusEntry> = {}): SvnStatusEntry => ({
   status: 'M',
   isDirectory: false,
   ...over,
+});
+
+describe('useWorkingCopyOverview', () => {
+  it('refreshes only the touched working copy on mutation and only the active copy on focus', async () => {
+    const paths = ['/wc', '/other'];
+    const statusRead = vi.fn<(path: string) => Promise<ReturnType<typeof summarizeSvnStatus>>>(
+      async () => summarizeSvnStatus([])
+    );
+    const infoRead = vi.fn(async (path: string) => ({
+      url: `https://svn.example${path}`,
+      repositoryRoot: 'https://svn.example',
+      revision: 1,
+    }));
+    const previousApi = window.api;
+    window.api = {
+      svn: { statusSummary: statusRead, info: infoRead },
+    } as unknown as Window['api'];
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(() => useWorkingCopyOverview(paths, '/wc'), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+
+    try {
+      await waitFor(() => expect(result.current.size).toBe(2));
+      expect(statusRead.mock.calls.map(([path]) => path)).toEqual(paths);
+      statusRead.mockClear();
+
+      await act(async () => {
+        await invalidateAfterSvnMutation(client, {
+          localPaths: ['/other/src/file.ts'],
+          repositoryUrls: [],
+        });
+      });
+      expect(statusRead.mock.calls.map(([path]) => path)).toEqual(['/other']);
+      statusRead.mockClear();
+
+      await act(async () => {
+        for (const path of paths) {
+          const key = ['sidebar:overview', path];
+          client.setQueryData(key, client.getQueryData(key), { updatedAt: Date.now() - 60_000 });
+        }
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(statusRead).toHaveBeenCalledTimes(1));
+      expect(statusRead.mock.calls[0][0]).toBe('/wc');
+    } finally {
+      unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+      window.api = previousApi;
+    }
+  });
+
+  it('renders compact status counts while cache writes are still pending', async () => {
+    const statusSummary = vi.fn(async () =>
+      summarizeSvnStatus(Array.from({ length: 50_000 }, () => statusEntry()))
+    );
+    const fullStatus = vi.fn();
+    const pendingWrite = Promise.withResolvers<{ success: boolean }>();
+    const set = vi.fn(() => pendingWrite.promise);
+    const previousApi = window.api;
+    window.api = {
+      svn: {
+        status: fullStatus,
+        statusSummary,
+        info: vi.fn().mockResolvedValue({ url: 'https://svn.example/trunk' }),
+      },
+      svnCache: { set },
+    } as unknown as Window['api'];
+    const paths = ['/wc'];
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(() => useWorkingCopyOverview(paths, '/wc'), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    try {
+      await waitFor(() => expect(result.current.get('/wc')?.status?.changes).toBe(50_000));
+      expect(fullStatus).not.toHaveBeenCalled();
+      expect(statusSummary).toHaveBeenCalledTimes(1);
+      expect(set).toHaveBeenCalledExactlyOnceWith(
+        'info',
+        '/wc',
+        '/wc',
+        { url: 'https://svn.example/trunk' },
+        expect.any(Number),
+        expect.any(Number)
+      );
+    } finally {
+      pendingWrite.resolve({ success: true });
+      unmount();
+      client.clear();
+      window.api = previousApi;
+    }
+  });
 });
 
 const status = (entries: SvnStatusEntry[]): SvnStatusResult => ({
@@ -132,17 +235,17 @@ describe('reconcileOverviewProblems', () => {
           status: {
             changes: 1,
             conflicts: 0,
-            problems: deriveStatusProblems(local, path),
+            problems: deriveStatusProblems(local),
             source: 'network',
             cacheAge: 0,
-            statusResult: local,
+            hasMissing: true,
           },
         }),
       ],
     ]);
     const remote = status([statusEntry({ path: 'C:\\wc\\old', status: '!', remoteStatus: 'D' })]);
 
-    const reconciled = reconcileOverviewProblems([path], overview, [remote]);
+    const reconciled = reconcileOverviewProblems([path], overview, [deriveStatusProblems(remote)]);
 
     expect(reconciled.get(path)?.status?.problems).toEqual({
       total: 0,
@@ -155,15 +258,14 @@ describe('reconcileOverviewProblems', () => {
 describe('deriveStatusProblems', () => {
   it('finds the problems a local status read can see', () => {
     const result = deriveStatusProblems(
-      status([statusEntry({ status: 'C' }), statusEntry({ path: 'gone.ts', status: '!' })]),
-      '/wc'
+      status([statusEntry({ status: 'C' }), statusEntry({ path: 'gone.ts', status: '!' })])
     );
 
     expect(result).toEqual({ total: 2, blocking: 2, summary: '1 conflicted (C) · 1 missing (!)' });
   });
 
   it('does not invent externals or incoming-revision problems it never fetched', () => {
-    expect(deriveStatusProblems(status([statusEntry({ status: 'M' })]), '/wc')).toEqual({
+    expect(deriveStatusProblems(status([statusEntry({ status: 'M' })]))).toEqual({
       total: 0,
       blocking: 0,
       summary: '',

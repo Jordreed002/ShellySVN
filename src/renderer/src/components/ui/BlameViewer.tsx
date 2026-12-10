@@ -1,3 +1,4 @@
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -55,7 +56,7 @@ export function BlameViewer({
       const endRev = endRevision ? parseInt(endRevision, 10) : undefined;
 
       const result = assertSuccessfulSvnRead(
-        await window.api.svn.blame(filePath, startRev, endRev, { signal })
+        await window.api.svn.blame(filePath, startRev, endRev, svnReadCancellation(signal))
       );
 
       return result.lines.map((line) => ({
@@ -98,7 +99,7 @@ export function BlameViewer({
           undefined,
           undefined,
           false,
-          { signal }
+          svnReadCancellation(signal)
         )
       ),
     enabled: isOpen && !!filePath && revisions.length > 0,

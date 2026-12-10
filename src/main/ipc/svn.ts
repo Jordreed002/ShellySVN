@@ -1,4 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron';
+import { OFFLINE_CACHE_TTL_MS } from '@shared/constants';
+import { statusSummaryCacheKey } from '@shared/svn-status-summary';
 
 import type {
   LockForceConfirmation,
@@ -27,6 +29,7 @@ import type {
   SvnShelveListResult,
   SvnWorkingCopyRepairPlan,
   SvnStatusResult,
+  SvnStatusSummary,
   SvnMutationNotification,
   SvnMutationFailureNotification,
   SvnMutationResult,
@@ -42,6 +45,7 @@ import {
   verifyRepositoryCredentials,
 } from '../services/svn-native-auth';
 import { catRepositoryFile } from '../services/svn-content';
+import { cancelAffectedPathCount, countAffectedPaths } from '../services/svn-affected-count';
 import {
   getBlame,
   getDiff,
@@ -99,7 +103,10 @@ import {
   rejectServerCertificate,
   trustServerCertificate,
 } from '../services/svn-diagnostics';
-import { scanWorkingCopyHealth } from '../services/svn-working-copy-health';
+import {
+  cancelWorkingCopyHealthScan,
+  scanWorkingCopyHealth,
+} from '../services/svn-working-copy-health';
 import { getMergeReadiness } from '../services/svn-merge-readiness';
 import { getRevisionImpact } from '../services/svn-revision-impact';
 import { compareBranches } from '../services/svn-branch-comparison';
@@ -132,9 +139,14 @@ import {
   type KnownWorkingCopyEntry,
 } from '../services/wc-relink-detector';
 import { getSettingsManager } from '../settings-manager';
-import { approvePathForIpcAsync, assertPathApprovedForIpcAsync } from '../utils/approved-paths';
+import {
+  approvePathForIpcAsync,
+  assertPathApprovedForIpcAsync,
+  isPathApprovedForIpcAsync,
+} from '../utils/approved-paths';
 import { getMonitoredWorkingCopies, renameMonitoredWorkingCopy } from './monitor';
 import { getStatusService } from '../services/status-service';
+import { cancelLocalStatusRequest, getWorkerSvnStatusSummary } from '../services/svn-status-worker';
 import { getSvnCacheService } from '../services/svn-cache-service';
 import {
   add as addWorkingCopyItems,
@@ -283,9 +295,7 @@ async function invalidateStatusAfter<T>(
       const affectedPaths = Array.from(new Set([...paths, ...repositoryUrls].filter(Boolean)));
       const clearedAt = Date.now();
       try {
-        for (const affectedPath of affectedPaths) {
-          await getSvnCacheService().clearPath(affectedPath, clearedAt);
-        }
+        await getSvnCacheService().clearPaths(affectedPaths, clearedAt);
       } catch (error) {
         console.warn(
           '[SVN Cache] Failed to invalidate cached reads after mutation:',
@@ -375,6 +385,26 @@ async function applyRelinkRegistryUpdate(oldPath: string, newPath: string): Prom
   await approvePathForIpcAsync(newPath, 'directory');
 }
 
+const persistedStatusSnapshots = new WeakMap<object, Set<string>>();
+
+function persistStatusSnapshot(
+  path: string,
+  key: string,
+  snapshot: object,
+  result: SvnStatusResult | SvnStatusSummary,
+  operationStartedAt: number
+): void {
+  const keys = persistedStatusSnapshots.get(snapshot) ?? new Set<string>();
+  if (keys.has(key)) return;
+  keys.add(key);
+  persistedStatusSnapshots.set(snapshot, keys);
+  setImmediate(() => {
+    void getSvnCacheService()
+      .set('status', key, path, result, { ttlMs: OFFLINE_CACHE_TTL_MS, operationStartedAt })
+      .catch(() => keys.delete(key));
+  });
+}
+
 export function registerSvnHandlers(): void {
   ipcMain.handle('svn:capabilities', async () => getSvnCapabilities());
   ipcMain.handle('svn:getActiveWorkingCopyMutations', () => getActiveWorkingCopyMutations());
@@ -410,9 +440,35 @@ export function registerSvnHandlers(): void {
   ipcMain.handle(
     'svn:status',
     async (_, path: string, workerJobId?: string): Promise<SvnStatusResult> => {
-      return getStatus(path, workerJobId);
+      const startedAt = Date.now();
+      const result = await getStatus(path, workerJobId);
+      if (
+        result?.entries &&
+        !result.error &&
+        !result.parseError &&
+        !result.cancelled &&
+        !result.partial
+      ) {
+        void isPathApprovedForIpcAsync(path)
+          .then((approved) => {
+            if (approved) persistStatusSnapshot(path, path, result.entries, result, startedAt);
+          })
+          .catch(() => undefined);
+      }
+      return result;
     }
   );
+
+  ipcMain.handle('svn:statusSummary', async (_, path: string, workerJobId?: string) => {
+    const startedAt = Date.now();
+    const summary = await getWorkerSvnStatusSummary(path, {
+      jobId: workerJobId,
+      preparePath: (target) => assertPathApprovedForIpcAsync(target, 'Working copy status summary'),
+    });
+    if (summary)
+      persistStatusSnapshot(path, statusSummaryCacheKey(path), summary, summary, startedAt);
+    return summary;
+  });
 
   ipcMain.handle(
     'svn:statusRemote',
@@ -424,7 +480,11 @@ export function registerSvnHandlers(): void {
   ipcMain.handle(
     'svn:cancelWorkerJob',
     async (_, workerJobId: string): Promise<OperationResult> => {
-      const cancelled = getSharedWorkerPool().cancel(workerJobId);
+      const cancelled =
+        cancelLocalStatusRequest(workerJobId) ||
+        cancelWorkingCopyHealthScan(workerJobId) ||
+        cancelAffectedPathCount(workerJobId) ||
+        getSharedWorkerPool().cancelRequest(workerJobId);
       return cancelled
         ? { success: true }
         : { success: false, error: 'Worker job not found or already completed' };
@@ -1265,6 +1325,11 @@ export function registerSvnHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    'svn:countAffectedPaths',
+    (_, url: string, revision: string, jobId?: string) => countAffectedPaths(url, revision, jobId)
+  );
+
   // ============================================
   // SVN Patch Operations
   // ============================================
@@ -1414,8 +1479,10 @@ export function registerSvnHandlers(): void {
     return result;
   });
 
-  ipcMain.handle('svn:workingCopyHealth', async (_, workingCopyPath: string) =>
-    scanWorkingCopyHealth(workingCopyPath)
+  ipcMain.handle(
+    'svn:workingCopyHealth',
+    async (_, workingCopyPath: string, workerJobId?: string) =>
+      scanWorkingCopyHealth(workingCopyPath, workerJobId)
   );
   ipcMain.handle('svn:commandTimeline', () => getSvnCommandTimeline());
   ipcMain.handle('svn:commandTimeline:clear', () => {

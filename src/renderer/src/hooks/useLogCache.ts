@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { debug } from '@shared/utils/debug';
 import type { SvnLogEntry, SvnLogResult } from '@shared/types';
 
-import { withIpcTimeout } from '../lib/queryTimeout';
+import { svnReadCancellation, withIpcTimeout } from '../lib/queryTimeout';
 
 const MAX_CACHE_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -186,12 +186,6 @@ export function useCachedLog(
       revisionPropertiesKey,
     ]
   );
-  const hasAdvancedOptions = Boolean(
-    requestOptions.stopOnCopy ||
-    requestOptions.strictNodeHistory ||
-    requestOptions.includeAllRevisionProperties ||
-    requestOptions.revisionProperties.length
-  );
   const cacheScope = buildLogCacheScope(limit, useMergeHistory, requestOptions);
   const {
     cachedLog,
@@ -217,25 +211,15 @@ export function useCachedLog(
       // The deadline is the "grace period" the log UI spins for: a hung
       // `svn log` rejects here (and falls back to cache below) instead of
       // leaving the viewer's spinner up forever.
-      const result = hasAdvancedOptions
-        ? await withIpcTimeout(
-            () =>
-              window.api.svn.log(
-                path,
-                limit,
-                undefined,
-                undefined,
-                useMergeHistory,
-                requestOptions
-              ),
-            undefined,
-            'svn:log'
-          )
-        : await withIpcTimeout(
-            () => window.api.svn.log(path, limit, undefined, undefined, useMergeHistory),
-            undefined,
-            'svn:log'
-          );
+      const result = await withIpcTimeout(
+        (signal) =>
+          window.api.svn.log(path, limit, undefined, undefined, useMergeHistory, {
+            ...requestOptions,
+            ...svnReadCancellation(signal),
+          }),
+        undefined,
+        'svn:log'
+      );
       if (result.cancelled) {
         throw new Error(result.error || 'Log request was cancelled');
       }
@@ -260,7 +244,7 @@ export function useCachedLog(
 
       throw err;
     }
-  }, [path, limit, useMergeHistory, requestOptions, hasAdvancedOptions, saveToCache, setIsOffline]);
+  }, [path, limit, useMergeHistory, requestOptions, saveToCache, setIsOffline]);
 
   return {
     refreshLog,

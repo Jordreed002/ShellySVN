@@ -43,6 +43,21 @@ describe('SVN mutation query invalidation', () => {
     expect(predicate({ queryKey: ['svn:info', '/repo'] })).toBe(true);
     expect(predicate({ queryKey: ['sidebar:status', '/repo'] })).toBe(true);
     expect(predicate({ queryKey: ['diagnostics', '/repo'] })).toBe(true);
+    expect(predicate({ queryKey: ['sidebar:overview', '/repo-other'] })).toBe(false);
+    expect(predicate({ queryKey: ['fs:getDeepStatus', '/repo/other'] })).toBe(false);
+    expect(predicate({ queryKey: ['repo-browser', 'wc', 'status', '/repo'] })).toBe(true);
     expect(predicate({ queryKey: ['repo-browser'] })).toBe(false);
+  });
+
+  it('matches Windows working copies across case and separator changes', async () => {
+    const invalidateQueries = vi.fn().mockResolvedValue(undefined);
+    await invalidateAfterSvnMutation({ invalidateQueries } as never, {
+      localPaths: ['c:\\Work\\Repo\\file.txt'],
+      repositoryUrls: [],
+    });
+
+    const predicate = invalidateQueries.mock.calls[0][0].predicate;
+    expect(predicate({ queryKey: ['sidebar:overview', 'C:/work/repo/'] })).toBe(true);
+    expect(predicate({ queryKey: ['sidebar:overview', 'C:/work/repository'] })).toBe(false);
   });
 });

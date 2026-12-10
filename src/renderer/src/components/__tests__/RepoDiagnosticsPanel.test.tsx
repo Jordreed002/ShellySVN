@@ -103,6 +103,21 @@ describe('RepoDiagnosticsPanel', () => {
     expect(screen.getByRole('button', { name: 'Close repository diagnostics' })).toBeTruthy();
   });
 
+  it('opens while the health scan is pending and shows its failure independently', async () => {
+    const { promise: health, reject: rejectHealth } = Promise.withResolvers<WorkingCopyHealthReport>();
+    vi.mocked(window.api.svn.workingCopyHealth).mockReturnValue(health);
+    const diagnostics = new Promise<RepoDiagnostics>(() => {});
+    vi.mocked(window.api.svn.diagnostics).mockReturnValue(diagnostics);
+
+    renderPanel();
+
+    expect(screen.getByRole('dialog', { name: 'Repository Diagnostics' })).toBeTruthy();
+    expect(screen.getByText('Scanning working-copy health')).toBeTruthy();
+    rejectHealth(new Error('SVN status exceeded the working-copy health scan output limit.'));
+    expect(await screen.findByText('Working-copy health scan failed')).toBeTruthy();
+    expect(screen.getByText(/exceeded the working-copy health scan output limit/)).toBeTruthy();
+  });
+
   it('stacks the fix wizard above itself; Escape closes only the wizard', async () => {
     const { onClose } = renderPanel();
 

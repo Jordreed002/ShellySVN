@@ -16,6 +16,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lightbulb, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import type { SvnStatusChar } from '@shared/types';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { changelistSuggestionsContext, changelistSuggestionsStatus } from '@renderer/lib/queryKeys';
 import {
   confidenceLabel,
@@ -243,7 +244,8 @@ export function ChangelistSuggestionsEntry({ workingCopyPath }: ChangelistSugges
 
   const { data: status } = useQuery({
     queryKey: changelistSuggestionsStatus(workingCopyPath),
-    queryFn: () => window.api.svn.status(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    queryFn: ({ signal }) => window.api.svn.status(workingCopyPath, svnReadCancellation(signal)),
     enabled: !!workingCopyPath,
   });
 

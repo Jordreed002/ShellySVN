@@ -1,19 +1,17 @@
-import type { FileInfo, FsStatusResult, SvnStatusChar, SvnStatusEntry } from '@shared/types';
+import type {
+  FileInfo,
+  FsStatusResult,
+  SvnStatusChar,
+  SvnStatusEntry,
+  SvnStatusResult,
+} from '@shared/types';
+import {
+  getWorstSvnStatus,
+  isCountedFolderChange,
+  normalizeStatusPath,
+} from '@shared/svn-status-folders';
 
-const STATUS_PRIORITY: Record<SvnStatusChar, number> = {
-  C: 100,
-  '!': 90,
-  '~': 85,
-  M: 80,
-  D: 70,
-  R: 60,
-  A: 50,
-  X: 40,
-  '?': 30,
-  I: 20,
-  O: 10,
-  ' ': 0,
-};
+export { normalizeStatusPath };
 
 export function fileInfoToEntry(file: FileInfo): SvnStatusEntry {
   return {
@@ -27,12 +25,21 @@ export function fileInfoToEntry(file: FileInfo): SvnStatusEntry {
   };
 }
 
-function normalizeStatusPath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '');
-}
-
-function getWorstStatus(current: SvnStatusChar, next: SvnStatusChar): SvnStatusChar {
-  return STATUS_PRIORITY[next] > STATUS_PRIORITY[current] ? next : current;
+export function statusSnapshotToDeepStatus(snapshot: SvnStatusResult): FsStatusResult {
+  const root = snapshot.path.replace(/[\\/]+$/, '');
+  return {
+    directStatus: {},
+    allEntries: snapshot.entries.map((entry) => ({
+      fullPath: /^(?:[a-z]:[\\/]|[\\/])/i.test(entry.path)
+        ? entry.path
+        : entry.path === '.'
+          ? snapshot.path
+          : `${root}/${entry.path}`,
+      status: entry.status === ' ' && entry.propsStatus === 'M' ? 'M' : entry.status,
+      revision: entry.revision,
+      author: entry.author,
+    })),
+  };
 }
 
 function buildFolderStatusIndex(
@@ -58,7 +65,7 @@ function buildFolderStatusIndex(
 
       parentPath = parentPath.slice(0, separatorIndex);
       if (folderPaths.has(parentPath)) {
-        folderStatus.set(parentPath, getWorstStatus(folderStatus.get(parentPath) || ' ', status));
+        folderStatus.set(parentPath, getWorstSvnStatus(folderStatus.get(parentPath) || ' ', status));
       }
     }
   }
@@ -74,6 +81,18 @@ export function buildFolderChangeCounts(
   files: FileInfo[],
   deepStatus: FsStatusResult
 ): Map<string, number> {
+  const summaries = deepStatus.folderSummaries;
+  if (summaries) {
+    const counts = new Map<string, number>();
+    for (const file of files) {
+      if (!file.isDirectory) continue;
+      const path = normalizeStatusPath(file.path);
+      const count = summaries[path]?.changeCount;
+      if (count) counts.set(path, count);
+    }
+    return counts;
+  }
+
   const folderPaths = new Set(
     files.filter((file) => file.isDirectory).map((file) => normalizeStatusPath(file.path))
   );
@@ -85,7 +104,7 @@ export function buildFolderChangeCounts(
 
   for (const entry of deepStatus.allEntries) {
     // Unversioned/ignored/external/remote entries aren't pending changes.
-    if (entry.status === '?' || entry.status === 'I' || entry.status === 'X') continue;
+    if (!isCountedFolderChange(entry.status)) continue;
 
     let parentPath = normalizeStatusPath(entry.fullPath);
     const seen = new Set<string>();
@@ -105,15 +124,22 @@ export function buildFolderChangeCounts(
 }
 
 export function applyDeepStatus(files: FileInfo[], deepStatus: FsStatusResult): FileInfo[] {
-  const folderStatus = buildFolderStatusIndex(files, deepStatus);
+  const summaries = deepStatus.folderSummaries;
+  const folderStatus = summaries ? undefined : buildFolderStatusIndex(files, deepStatus);
 
   return files.map((file) => {
     if (file.isDirectory) {
-      const worstStatus = folderStatus.get(normalizeStatusPath(file.path)) || ' ';
+      const path = normalizeStatusPath(file.path);
+      const worstStatus = summaries?.[path]?.status ?? folderStatus?.get(path) ?? ' ';
       if (worstStatus !== ' ') {
         return {
           ...file,
-          svnStatus: { path: file.path, status: worstStatus, isDirectory: true },
+          svnStatus: {
+            ...file.svnStatus,
+            path: file.path,
+            status: getWorstSvnStatus(file.svnStatus?.status || ' ', worstStatus),
+            isDirectory: true,
+          },
         };
       }
     }

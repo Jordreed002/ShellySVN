@@ -22,7 +22,12 @@ import { parseSvnStatusEntriesXml } from '../utils/svn-xml';
 import { getSvnReadError, isNotAWorkingCopyError } from '../utils/svn-errors';
 import { sendToRenderer } from '../utils/safe-renderer-send';
 import { requireSvnRevision } from '../utils/svn-revision';
-import { validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import {
+  runWithSvnTargets,
+  svnStatusTargetBatches,
+  validateSvnTargets,
+  withSvnTargets,
+} from '../utils/svn-targets';
 import {
   buildSvnDiskFullRecoveryHint,
   DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES,
@@ -32,7 +37,7 @@ import {
   type SvnDiskFullErrorDetails,
 } from './svn-executor';
 import { runSerializedWorkingCopyMutation } from './svn-mutation-queue';
-import { getWorkerSvnStatus } from './svn-status-worker';
+import { getWorkerSvnStatus, type WorkerSvnStatusOptions } from './svn-status-worker';
 
 const activeUpdates = new Map<string, AbortController>();
 
@@ -142,24 +147,37 @@ function appendLocalSegmentsToSvnUrl(baseUrl: string, relativePath: string): str
   return `${baseUrl.replace(/\/+$/, '')}/${encodedPath}`;
 }
 
-async function getCachedTrustedSslFailuresForWorkingCopy(
-  path: string
-): Promise<string | undefined> {
-  try {
-    const context = await getWorkingCopyContext(path);
-    return context?.url ? getCachedTrustedSslFailuresForUrl(context.url) : undefined;
-  } catch (error) {
-    debug.warn('[SSL] Failed to resolve cached trust for working copy:', error);
-    return undefined;
-  }
-}
-
 async function getCachedTrustedSslFailuresForUrl(url: string): Promise<string | undefined> {
   if (!/^https:\/\//i.test(url)) return undefined;
 
   const cache = getSslTrustCache();
   await cache.ready();
   return cache.findForUrl(url)?.failures;
+}
+
+/** Validate the exact local update target and use its repository URL for both lookups. */
+async function getUpdateNetworkOptions(path: string, signal?: AbortSignal) {
+  const xml = await runSvnText(withSvnTargets(['info', '--xml'], [path]), { cwd: path, signal });
+  const { url } = parseSvnInfoXml(xml);
+  const [trust, auth] = url
+    ? await Promise.allSettled([
+        getCachedTrustedSslFailuresForUrl(url),
+        Promise.resolve().then(() => getAuthCache().findForUrl(url)),
+      ])
+    : [];
+  if (trust?.status === 'rejected') {
+    debug.warn('[SSL] Failed to resolve cached trust for working copy:', trust.reason);
+  }
+  if (auth?.status === 'rejected') {
+    debug.warn('[SVN] Failed to resolve cached credentials for working copy:', auth.reason);
+  }
+  const trustedSslFailures = trust?.status === 'fulfilled' ? trust.value : undefined;
+  const match = auth?.status === 'fulfilled' ? auth.value : undefined;
+  return {
+    trustSslFailures: trustedSslFailures !== undefined,
+    trustedSslFailures,
+    credentials: match ? { username: match.username, password: match.password } : undefined,
+  };
 }
 
 /** Cached credentials for a working copy's repository URL, if any. */
@@ -178,15 +196,17 @@ async function getCachedCredentialsForWorkingCopy(
 }
 
 export async function getWorkingCopyContext(
-  localPath: string
+  localPath: string,
+  signal?: AbortSignal
 ): Promise<SvnWorkingCopyContext | null> {
   const requestedPath = await canonicalizeLocalPath(localPath);
   let currentPath = requestedPath;
 
   for (let attempts = 0; attempts < 50; attempts++) {
+    signal?.throwIfAborted();
     try {
       const info = parseSvnInfoXml(
-        await runSvnText(withSvnTargets(['info', '--xml'], [currentPath]))
+        await runSvnText(withSvnTargets(['info', '--xml'], [currentPath]), signal && { signal })
       );
 
       if (info.workingCopyRoot && info.repositoryRoot && info.url) {
@@ -194,6 +214,7 @@ export async function getWorkingCopyContext(
           canonicalizeLocalPath(currentPath),
           canonicalizeLocalPath(info.workingCopyRoot),
         ]);
+        signal?.throwIfAborted();
         // Both checks are intentionally segment-aware. The first prevents an
         // ancestor probe from accepting a sibling prefix; the second catches a
         // symlink that escapes the administrative working-copy root.
@@ -212,6 +233,7 @@ export async function getWorkingCopyContext(
         };
       }
     } catch {
+      signal?.throwIfAborted();
       // Unversioned and sparse paths are expected here. Continue to the nearest
       // parent for which SVN can provide its actual (possibly switched) URL.
     }
@@ -226,11 +248,12 @@ export async function getWorkingCopyContext(
   return null;
 }
 
-export async function getStatus(path: string, workerJobId?: string): Promise<SvnStatusResult> {
+async function readLocalStatus(
+  path: string,
+  options?: WorkerSvnStatusOptions
+): Promise<SvnStatusResult> {
   try {
-    return await (workerJobId
-      ? getWorkerSvnStatus(path, { jobId: workerJobId })
-      : getWorkerSvnStatus(path));
+    return await (options ? getWorkerSvnStatus(path, options) : getWorkerSvnStatus(path));
   } catch (error) {
     debug.error('[SVN] Status error:', error);
     return {
@@ -240,6 +263,10 @@ export async function getStatus(path: string, workerJobId?: string): Promise<Svn
       ...getSvnReadError(error, { command: 'status', target: path }),
     };
   }
+}
+
+export function getStatus(path: string, workerJobId?: string): Promise<SvnStatusResult> {
+  return readLocalStatus(path, workerJobId ? { jobId: workerJobId } : undefined);
 }
 
 export async function getRemoteStatus(
@@ -328,9 +355,9 @@ export async function upgradeWorkingCopy(
   }
 }
 
-export async function getInfo(path: string): Promise<SvnInfoResult> {
+export async function getInfo(path: string, signal?: AbortSignal): Promise<SvnInfoResult> {
   try {
-    const xml = await runSvnText(withSvnTargets(['info', '--xml'], [path]));
+    const xml = await runSvnText(withSvnTargets(['info', '--xml'], [path]), signal && { signal });
     return parseSvnInfoXml(xml);
   } catch (error) {
     // Callers use `getInfo` to ask "is this versioned?", so an unversioned path
@@ -369,14 +396,9 @@ async function updateUnserialized(
   depth?: 'empty' | 'files' | 'immediates' | 'infinity',
   options?: UpdateOptions
 ): Promise<{ success: boolean; revision: SvnOperationRevision; error?: string }> {
-  const trustedSslFailures = await getCachedTrustedSslFailuresForWorkingCopy(path);
-
+  let networkOptions: Awaited<ReturnType<typeof getUpdateNetworkOptions>>;
   try {
-    await runSvnText(withSvnTargets(['info', '--xml'], [path]), {
-      cwd: path,
-      trustSslFailures: trustedSslFailures !== undefined,
-      trustedSslFailures,
-    });
+    networkOptions = await getUpdateNetworkOptions(path);
   } catch (error) {
     const errorMsg = (error as Error).message || '';
     debug.error('[SVN] Working copy validation failed for update:', path, errorMsg);
@@ -397,14 +419,8 @@ async function updateUnserialized(
     return { success: false, revision: null, error: preResult.error || 'Pre-update hook blocked' };
   }
 
-  const credentials = await getCachedCredentialsForWorkingCopy(path);
-
   try {
-    const output = await runSvnText(buildUpdateArgs(path, depth, options), {
-      trustSslFailures: trustedSslFailures !== undefined,
-      trustedSslFailures,
-      credentials,
-    });
+    const output = await runSvnText(buildUpdateArgs(path, depth, options), networkOptions);
     const result = {
       success: true,
       revision: parseUpdatedRevision(output),
@@ -513,18 +529,7 @@ async function updateWithProgressUnserialized(
 
   try {
     if (controller.signal.aborted) throw new Error('SVN update cancelled');
-    const [trustedSslFailures, credentials] = await Promise.all([
-      getCachedTrustedSslFailuresForWorkingCopy(path),
-      getCachedCredentialsForWorkingCopy(path),
-    ]);
-    if (controller.signal.aborted) throw new Error('SVN update cancelled');
-    await runSvnText(withSvnTargets(['info', '--xml'], [path]), {
-      cwd: path,
-      trustSslFailures: trustedSslFailures !== undefined,
-      trustedSslFailures,
-      credentials,
-      signal: controller.signal,
-    });
+    const networkOptions = await getUpdateNetworkOptions(path, controller.signal);
 
     if (controller.signal.aborted) throw new Error('SVN update cancelled');
     const hooks = await getHooksForWorkingCopy(path);
@@ -539,9 +544,7 @@ async function updateWithProgressUnserialized(
     if (controller.signal.aborted) throw new Error('SVN update cancelled');
 
     const result = await runSvn(buildUpdateArgs(path, depth, options), {
-      trustSslFailures: trustedSslFailures !== undefined,
-      trustedSslFailures,
-      credentials,
+      ...networkOptions,
       signal: controller.signal,
       maxStdoutBytes: DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES,
       maxStderrBytes: DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES,
@@ -805,7 +808,7 @@ export async function revert(
 ): Promise<{ success: boolean }> {
   validateSvnTargets(paths, 'Revert target');
   return runSerializedWorkingCopyMutation(paths[0], async () => {
-    await runSvnText(withSvnTargets(['revert', '--depth', depth], paths));
+    await runWithSvnTargets(['revert', '--depth', depth], paths, runSvnText);
     return { success: true };
   });
 }
@@ -815,12 +818,15 @@ export async function previewRevert(
   depth: import('@shared/types').SvnRevertDepth = 'infinity'
 ): Promise<import('@shared/types').SvnRevertPreview> {
   validateSvnTargets(paths, 'Revert target');
-  const xml = await runSvnText(withSvnTargets(['status', '--xml', '--depth', depth], paths));
   const unaffectedItems = new Set(['normal', 'none', 'unversioned', 'ignored', 'external']);
-  const affectedPaths = parseSvnStatusEntriesXml(xml)
-    .filter((entry) => !unaffectedItems.has(entry.item))
-    .map((entry) => entry.path);
-  return { depth, paths: Array.from(new Set(affectedPaths)).sort() };
+  const affectedPaths = new Set<string>();
+  for (const batch of svnStatusTargetBatches(paths)) {
+    const xml = await runSvnText(withSvnTargets(['status', '--xml', '--depth', depth], batch));
+    for (const entry of parseSvnStatusEntriesXml(xml)) {
+      if (!unaffectedItems.has(entry.item)) affectedPaths.add(entry.path);
+    }
+  }
+  return { depth, paths: Array.from(affectedPaths).toSorted() };
 }
 
 /**
@@ -830,7 +836,7 @@ export async function previewRevert(
 export async function unversion(paths: string[]): Promise<{ success: boolean }> {
   validateSvnTargets(paths, 'Unversion target');
   return runSerializedWorkingCopyMutation(paths[0], async () => {
-    await runSvnText(withSvnTargets(['revert', '--depth', 'infinity'], paths));
+    await runWithSvnTargets(['revert', '--depth', 'infinity'], paths, runSvnText);
     return { success: true };
   });
 }
@@ -929,7 +935,7 @@ export async function excludeFromWorkingCopy(
 export async function add(paths: string[]): Promise<{ success: boolean }> {
   validateSvnTargets(paths, 'Add target');
   return runSerializedWorkingCopyMutation(paths[0], async () => {
-    await runSvnText(withSvnTargets(['add'], paths));
+    await runWithSvnTargets(['add'], paths, runSvnText);
     return { success: true };
   });
 }
@@ -937,16 +943,34 @@ export async function add(paths: string[]): Promise<{ success: boolean }> {
 export async function remove(paths: string[]): Promise<{ success: boolean }> {
   validateSvnTargets(paths, 'Delete target');
   return runSerializedWorkingCopyMutation(paths[0], async () => {
-    const svnPaths: string[] = [];
+    const localOnlyPaths = new Set<string>();
+    const statusPathKey = (path: string) =>
+      process.platform === 'win32' || isWindowsAbsolutePath(path)
+        ? win32.normalize(path).toLowerCase()
+        : normalize(path);
 
-    for (const path of paths) {
-      const status = await getStatus(path);
-      if (status.error) {
-        throw new Error(`Cannot safely delete "${path}": ${status.error}`);
+    for (const batch of svnStatusTargetBatches(paths)) {
+      try {
+        const status = await runSvn(
+          withSvnTargets(['status', '--xml', '--no-ignore', '--depth', 'empty'], batch)
+        );
+        if (status.stderr.trim()) throw new Error(status.stderr.trim());
+        if (status.stdoutTruncated || !status.stdout.trimEnd().endsWith('</status>')) {
+          throw new Error('SVN returned incomplete status output.');
+        }
+        for (const entry of parseSvnStatusEntriesXml(status.stdout, true)) {
+          if (entry.item === 'unversioned' || entry.item === 'ignored') {
+            localOnlyPaths.add(statusPathKey(entry.path));
+          }
+        }
+      } catch (error) {
+        throw new Error(`Cannot safely delete the selection: ${getErrorMessage(error)}`);
       }
-      const entry = status.entries.find((item) => item.path === path) ?? status.entries[0];
+    }
 
-      if (entry?.status === '?' || entry?.status === 'I') {
+    const svnPaths: string[] = [];
+    for (const path of paths) {
+      if (localOnlyPaths.has(statusPathKey(path))) {
         await shell.trashItem(path);
       } else {
         svnPaths.push(path);
@@ -954,7 +978,7 @@ export async function remove(paths: string[]): Promise<{ success: boolean }> {
     }
 
     if (svnPaths.length > 0) {
-      await runSvnText(withSvnTargets(['delete', '--force'], svnPaths));
+      await runWithSvnTargets(['delete', '--force'], svnPaths, runSvnText);
     }
 
     return { success: true };

@@ -3,6 +3,7 @@
 import { chmod, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { basename, join } from 'path';
+import { normalizeStatusPath } from '@shared/svn-status-folders';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { WorkerPool } from '../WorkerPool';
@@ -61,6 +62,34 @@ afterEach(async () => {
 });
 
 describe('svn worker', () => {
+  it('runs both working-copy health probes in the worker and returns a compact report', async () => {
+    const workingCopy = await createTempDir();
+    const svnCommand = await createFakeSvnCommand(`
+      const xml = process.argv[2] === 'status'
+        ? '<status><target path="."><entry path="missing.txt"><wc-status item="missing"/></entry></target></status>'
+        : '<info><entry revision="12"/><entry revision="14"/></info>';
+      process.stdout.write(xml);
+    `);
+    const pool = new WorkerPool({ maxWorkers: 1 });
+    try {
+      const report = await pool.run(
+        'svn:workingCopyHealth',
+        makeStatusPayload(workingCopy, svnCommand),
+        { timeoutMs: 10_000 }
+      );
+      expect(report).toMatchObject({
+        minimumRevision: 12,
+        maximumRevision: 14,
+        counts: { changes: 1 },
+      });
+      expect(report.issues).toContainEqual(
+        expect.objectContaining({ kind: 'missing', paths: [join(workingCopy, 'missing.txt')] })
+      );
+    } finally {
+      await pool.shutdown();
+    }
+  });
+
   it('parses listing XML and constructs encoded child URLs in the actual worker', async () => {
     const pool = new WorkerPool({ maxWorkers: 1 });
     const rootUrl = 'svn://svn.example.test/repo';
@@ -80,37 +109,53 @@ describe('svn worker', () => {
     }
   });
 
-  it('returns the expected filesystem status shape from the actual worker script', async () => {
+  it('returns both status formats from one recursive scan in the actual worker', async () => {
     const workingCopy = await createTempDir();
     const changedPath = join(workingCopy, 'changed.txt');
+    const addedPath = join(workingCopy, 'added.txt');
+    const childPath = join(workingCopy, 'child');
+    const missingPath = join(childPath, 'deeper', 'missing.txt');
+    const unversionedPath = join(childPath, 'unversioned.txt');
     const svnCommand = await createFakeSvnCommand(`
 process.stdout.write(${JSON.stringify(`<?xml version="1.0" encoding="UTF-8"?>
 <status>
   <target path="${workingCopy}">
     <entry path="${changedPath}">
-      <wc-status item="modified" revision="12">
+      <wc-status item="normal" props="modified" revision="12">
         <commit revision="34">
           <author>alice</author>
         </commit>
       </wc-status>
     </entry>
+    <entry path="${missingPath}">
+      <wc-status item="missing" props="none" revision="12"/>
+    </entry>
+    <entry path="${unversionedPath}">
+      <wc-status item="unversioned" props="none"/>
+    </entry>
   </target>
+  <changelist name="review">
+    <entry path="${addedPath}">
+      <wc-status item="added" props="none" revision="12"/>
+    </entry>
+  </changelist>
 </status>`)});
 `);
     const pool = new WorkerPool({ maxWorkers: 1 });
 
     try {
       await expect(
-        pool.run('svn:fsStatus', makeStatusPayload(workingCopy, svnCommand), {
+        pool.run('svn:deepStatus', makeStatusPayload(workingCopy, svnCommand), {
           id: 'actual-worker-status-shape',
         })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         directStatus: {
           [basename(changedPath)]: {
             status: 'M',
             revision: 34,
             author: 'alice',
           },
+          [basename(addedPath)]: { status: 'A', revision: 12 },
         },
         allEntries: [
           {
@@ -119,8 +164,49 @@ process.stdout.write(${JSON.stringify(`<?xml version="1.0" encoding="UTF-8"?>
             author: 'alice',
             fullPath: changedPath,
           },
+          { status: '!', revision: 12, fullPath: missingPath },
+          { status: '?', fullPath: unversionedPath },
+          { status: 'A', revision: 12, fullPath: addedPath },
         ],
+        folderSummaries: {
+          [normalizeStatusPath(childPath)]: { status: '!', changeCount: 1 },
+        },
+        summary: { changes: 3, hasMissing: true, problems: { missing: 1 } },
+        estimatedBytes: expect.any(Number),
+        workingCopy: {
+          entries: [
+            { path: changedPath, status: ' ', propsStatus: 'M' },
+            { path: missingPath, status: '!' },
+            { path: unversionedPath, status: '?' },
+            { path: addedPath, status: 'A', changelist: 'review' },
+          ],
+        },
       });
+    } finally {
+      await pool.shutdown();
+    }
+  });
+
+  it('returns Unicode path warnings in both recursive status projections', async () => {
+    const workingCopy = await createTempDir();
+    const expected = join(workingCopy, 'caf\u00e9.txt');
+    const onDisk = join(workingCopy, 'cafe\u0301.txt');
+    await writeFile(onDisk, '');
+    const svnCommand = await createFakeSvnCommand(`
+process.stdout.write(${JSON.stringify(`<status><target path="${workingCopy}">
+  <entry path="${expected}"><wc-status item="missing" props="none"/></entry>
+</target></status>`)});
+`);
+    const pool = new WorkerPool({ maxWorkers: 1 });
+
+    try {
+      const result = await pool.run('svn:deepStatus', makeStatusPayload(workingCopy, svnCommand));
+      const warnings = {
+        normalizationMismatches: [{ expected, onDisk, expectedForm: 'NFC', onDiskForm: 'NFD' }],
+        caseCollisions: [],
+      };
+      expect(result.unicodeWarnings).toEqual(warnings);
+      expect(result.workingCopy.unicodeWarnings).toEqual(warnings);
     } finally {
       await pool.shutdown();
     }
@@ -165,7 +251,6 @@ process.exit(1);
       '10:20',
       '--use-merge-history',
       '--stop-on-copy',
-      '--strict',
       '--with-revprop',
       'review:status',
       '--non-interactive',

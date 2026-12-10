@@ -178,49 +178,30 @@ export interface LoadedTreeIndex {
   childCountByPath?: Readonly<Record<string, number | undefined>>;
 }
 
-/** Recursively count descendants of one path from loaded data. */
-function countDescendants(
-  path: string,
-  { childrenByPath = {}, childCountByPath = {} }: LoadedTreeIndex,
-  seen: Set<string>
-): { known: number; unloaded: number } {
-  const children = childrenByPath[path];
-  if (children === undefined) {
-    // Never listed. If the server has said this directory holds children, the
-    // caller cannot claim a complete count for it.
-    const declared = childCountByPath[path];
-    return { known: 0, unloaded: declared === undefined || declared > 0 ? 1 : 0 };
-  }
-
-  let known = 0;
-  let unloaded = 0;
-  for (const child of children) {
-    if (seen.has(child.path)) continue; // defensive: cycles cannot exist in svn, but a corrupt cache could fake one
-    seen.add(child.path);
-    known += 1;
-    if (child.kind === 'dir') {
-      const below = countDescendants(child.path, { childrenByPath, childCountByPath }, seen);
-      known += below.known;
-      unloaded += below.unloaded;
-    }
-  }
-  return { known, unloaded };
-}
-
 export function computeAffectedCounts(
   items: readonly RemoteOpItem[],
-  loaded: LoadedTreeIndex = {}
+  { childrenByPath = {}, childCountByPath = {} }: LoadedTreeIndex = {},
+  onUnloaded?: (path: string) => void
 ): AffectedCounts {
   const seen = new Set<string>(items.map((item) => item.path));
+  const directories = items.filter((item) => item.kind === 'dir').map((item) => item.path);
+  const unloadedPaths = new Set<string>();
   let knownDescendants = 0;
-  let unloadedDirs = 0;
-  for (const item of items) {
-    if (item.kind !== 'dir') continue;
-    const below = countDescendants(item.path, loaded, seen);
-    knownDescendants += below.known;
-    unloadedDirs += below.unloaded;
+  for (const path of directories) {
+    const children = childrenByPath[path];
+    if (children === undefined) {
+      if (childCountByPath[path] !== 0) unloadedPaths.add(path);
+      continue;
+    }
+    for (const child of children) {
+      if (seen.has(child.path)) continue;
+      seen.add(child.path);
+      knownDescendants += 1;
+      if (child.kind === 'dir') directories.push(child.path);
+    }
   }
-  return { direct: items.length, knownDescendants, unloadedDirs };
+  if (onUnloaded) unloadedPaths.forEach(onUnloaded);
+  return { direct: items.length, knownDescendants, unloadedDirs: unloadedPaths.size };
 }
 
 /** "3 items — 47 paths affected", or "at least 12 paths affected (2 folders not yet listed)". */
@@ -229,7 +210,7 @@ export function formatAffectedSummary(counts: AffectedCounts): string {
   const affected = counts.direct + counts.knownDescendants;
   const pathWord = affected === 1 ? 'path' : 'paths';
   if (counts.unloadedDirs > 0) {
-    return `at least ${affected.toLocaleString()} ${pathWord} affected (${counts.unloadedDirs.toLocaleString()} ${counts.unloadedDirs === 1 ? 'folder' : 'folders'} not yet listed)`;
+    return `at least ${affected.toLocaleString()} ${pathWord} affected (${counts.unloadedDirs.toLocaleString()} ${counts.unloadedDirs === 1 ? 'folder' : 'folders'} not fully counted)`;
   }
   return `${counts.direct.toLocaleString()} ${itemWord} — ${affected.toLocaleString()} ${pathWord} affected`;
 }
