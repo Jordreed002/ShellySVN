@@ -877,7 +877,7 @@ jobs:
             This release is for the standalone ShellySVN desktop app. Native Windows Explorer and macOS Finder integration remains release-gated unless called out explicitly in this section.
 
             ### What's Changed
-            See [commit history](https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}) for details.
+            See the [changelog](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md) and [commit history](https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}) for details.
           files: |
             artifacts/**/*.dmg
             artifacts/**/*.zip

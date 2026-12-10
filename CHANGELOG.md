@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased — Track B, Product & Experience]
+## [1.2.0-beta.1] - 2026-12-10
+
+This prerelease is available on the Preview update channel. Beta installers may be unsigned.
 
 ### Added
 
@@ -33,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The redesigned Home screen and working-copy sidebar bring repository status, update controls, and recent activity into the workspace. Settings are organized into navigable sections.
+- Large working-copy scans and repository diagnostics run asynchronously. The file explorer and Changes dialog show loading state while scans finish, and local status views share a single recursive scan.
+- Revision diffs open directly from the history graph. The History screen loads on demand, and the production renderer is minified to reduce startup JavaScript.
 - Failure notifications now carry the real SVN error: mutation handlers broadcast the failure detail (message, error code, category, cancellation) over a new `svn:mutationFailed` event, and the notification center replaces "The operation did not report success" with the actual cause — e.g. authentication failures, conflicts, or "Operation cancelled" — with multi-line stderr collapsed to its first line
 - React Query caches are centrally keyed and invalidated on relocate/switch; every query now runs under an IPC timeout with shared error-and-retry panels instead of unbounded spinners
 - Dialogs gained a shared base with focus traps, top-most-only Escape, focus restoration, and persisted geometry
@@ -45,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository diagnostics: auth failures are now classified case-insensitively, so "Authentication failed" reports as Authentication Required instead of "Unknown"; and when a stored credential was rejected (E215004), the Connection card says exactly that — "The stored credential for &lt;user&gt; was rejected by the server. Remove or update it in Settings → Security → Saved credentials" — instead of a bare svn error, since a rejected stored credential also suppresses Subversion's own working client cache
 - The file-explorer "Authentication Required" prompt no longer persists an empty password: it required only a username, so dismissing it with "Save Credentials" (or Enter) silently overwrote a good saved credential with one that can never authenticate. The prompt now requires a password, and `auth:beginSession` additionally rejects empty or whitespace-only passwords for stored credentials in the main process
 - Shelving now works on SVN clients without native shelving support (e.g. TortoiseSVN's CLI, which ships no `shelve`/`unshelve` commands): every shelving operation probes client support up front and falls back to ShellySVN's portable shelf store. The probe reads full command results, catching clients whose `svn help shelve` exits 0 with only a stderr note as well as the "invalid option: --list" failure shape
-- The working-copy health scan no longer crashes with "Closing Tag is not closed" on very large working copies: `svn info` output that hits the scan size cap is handled by scanning revision attributes out of the truncated text instead of throwing from the XML parser, and the scan cap was raised from 16 MiB to 32 MiB
+- Working-copy health scans stream revision metadata in a worker and report incomplete results explicitly instead of displaying a partial revision range.
 - Legacy base64 credential migration now rejects entries that decode to non-printable data, so a stale non-password entry can no longer be silently adopted as a usable credential
 - The default connection timeout is now 300s (was 30s), and stored settings still on the old 30s default are migrated once — a 30s cutoff killed legitimate `svn status` scans mid-flight on large working copies
 - VirtualizedTree scroll jumps when statuses refresh mid-scroll
