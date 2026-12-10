@@ -8,6 +8,7 @@ import { getSettingsManager } from '../settings-manager';
 import { getAuthCache } from '../auth-cache';
 import { getSslTrustCache } from '../ssl-trust-cache';
 import { debug } from '../utils/debug';
+import { SvnCommandError } from '../utils/svn-errors';
 import { createSvnNetworkSuspendedError, runResolvedSvn, type RunSvnResult } from './svn-runner';
 import { resolveWcContextForOperation } from './wc-operation-context';
 import {
@@ -298,8 +299,13 @@ async function runWithNetworkGate<T>(
   }
 
   const externalSignal = options.signal;
-  await waitForSvnNetworkGate(externalSignal);
-  externalSignal?.throwIfAborted();
+  try {
+    await waitForSvnNetworkGate(externalSignal);
+    externalSignal?.throwIfAborted();
+  } catch (error) {
+    if (!externalSignal?.aborted) throw error;
+    throw new SvnCommandError('SVN operation cancelled', { command: args[0] });
+  }
 
   // Every repository-bound operation gets a composite signal the gate can
   // abort — including callers that provided no signal of their own.

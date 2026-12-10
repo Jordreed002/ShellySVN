@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@main/settings-manager', () => ({
   getSettingsManager: () => ({
     ready: vi.fn().mockResolvedValue(undefined),
-    getSvnClientPath: () => 'svn',
+    resolveSvnClientPath: () => Promise.resolve('svn'),
     getSvnExecutionContext: () => ({
       proxySettings: undefined,
       connectionTimeout: 30,

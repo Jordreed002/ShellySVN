@@ -753,6 +753,7 @@ Journey,Layer,Area,File,Suite,Test,Status
 —,unit,Uncategorized,src/main/services/__tests__/svn-content.test.ts,svn-content,rejects numeric revisions beyond the shared safe-length bound,existing
 —,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,cancels a wait for the network gate without waiting for resume,existing
 —,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,uses the configured SVN client path and redacts credentials in logs,existing
+—,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,reports a cancelled repository command without starting SVN,existing
 —,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,closes svn stdin even without credentials so a non-interactive command cannot block,existing
 —,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,uses the sibling svnmucc executable for repository URL transactions,existing
 —,unit,Uncategorized,src/main/services/__tests__/svn-executor.test.ts,svn-executor,waits for settings to load before spawning SVN,existing

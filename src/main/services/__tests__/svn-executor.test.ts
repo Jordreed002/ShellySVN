@@ -222,6 +222,16 @@ describe('svn-executor', () => {
     expect(mockState.debugLog.mock.calls.join('\n')).not.toContain('secret-value');
   });
 
+  it('reports a cancelled repository command without starting SVN', async () => {
+    const signal = AbortSignal.abort();
+
+    await expect(runSvn(['log', 'https://example.com/svn/repo'], { signal })).rejects.toMatchObject({
+      message: 'SVN operation cancelled',
+      commandError: { category: 'cancelled', command: 'log' },
+    });
+    expect(mockState.spawn).not.toHaveBeenCalled();
+  });
+
   it('closes svn stdin even without credentials so a non-interactive command cannot block', async () => {
     // Regression: for a no-auth command (e.g. svn info on a local working copy)
     // passwordViaStdin is null, so the password write is skipped — but stdin
