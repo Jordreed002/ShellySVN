@@ -1,5 +1,5 @@
 import React, { type ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,18 +104,22 @@ describe('LogViewer', () => {
       )
     );
 
-    renderViewer();
+    await act(async () => {
+      renderViewer();
+    });
 
-    await screen.findByText('r130');
+    expect(screen.getByText('r130')).toBeInTheDocument();
     expect(screen.getByText('r106')).toBeInTheDocument();
     expect(screen.queryByText('r105')).not.toBeInTheDocument();
     // The footer spells ranges with an en dash (Showing 1–25 …).
     expect(screen.getByText(/Showing 1[–-]25 of 30 matching revisions/)).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    });
 
-    expect(screen.getByText('r105')).toBeInTheDocument();
+    expect(await screen.findByText('r105')).toBeInTheDocument();
     expect(screen.queryByText('r106')).not.toBeInTheDocument();
     expect(screen.getByText(/Showing 26[–-]30 of 30 matching revisions/)).toBeInTheDocument();
   });
