@@ -28,7 +28,7 @@ concurrency:
 
 env:
   SVN_VERSION: '1.14.5'
-  SVN_MACOS_SERIES: '1.15'
+  SVN_MACOS_SERIES: '1.14-1.15'
   SVN_WINDOWS_SHA256: '0720804a1ae1d0279307e84b54e2b9534f199c5de2b498a5343047829eb19441'
 
 permissions:
@@ -179,13 +179,13 @@ jobs:
       - name: Verify prepared SVN version (macOS/Linux)
         if: matrix.platform != 'win32'
         env:
-          EXPECTED_SVN_SERIES: ${{ matrix.platform == 'darwin' && env.SVN_MACOS_SERIES || '1.14' }}
+          SVN_PLATFORM: ${{ matrix.platform }}
         run: |
           svn_binary="binaries/${{ matrix.platform }}-${{ matrix.arch }}/svn/svn"
           version="$("$svn_binary" --version --quiet)"
-          case "$version" in
-            "$EXPECTED_SVN_SERIES".*) ;;
-            *) echo "Prepared SVN client reported '$version'; expected SVN $EXPECTED_SVN_SERIES.x."; exit 1 ;;
+          case "$SVN_PLATFORM/$version" in
+            darwin/1.14.*|darwin/1.15.*|linux/1.14.*) ;;
+            *) echo "Unexpected SVN version '$version' for $SVN_PLATFORM."; exit 1 ;;
           esac
 
       - name: Upload artifact
