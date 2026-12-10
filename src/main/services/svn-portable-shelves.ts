@@ -27,7 +27,7 @@ import { collapseNestedFiles, type PortableShelfFile } from './svn-portable-shel
  * they are also passed to `svn shelve` as arguments and rendered in file-system
  * artifacts, so they must not carry path separators or option prefixes.
  */
-export function assertSafeShelfName(value: string, label: string): void {
+function assertSafeShelfName(value: string, label: string): void {
   if (!value.trim()) throw new Error(`${label} is required`);
   if (/[\u0000\u000D\u000A]/.test(value)) {
     throw new Error(`${label} contains invalid control characters`);

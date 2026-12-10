@@ -140,7 +140,7 @@ interface TimeoutQueryMeta {
  * with the raw user options, and it short-circuits already-defaulted objects,
  * so the wrapper is applied exactly once per options object.
  */
-export function patchQueryTimeout(client: QueryClient): QueryClient {
+function patchQueryTimeout(client: QueryClient): QueryClient {
   // The signature is generic in six type parameters; the patch only shuttles
   // the options object through, so it is typed by the two fields it touches.
   const original = client.defaultQueryOptions.bind(client) as unknown as (options: object) => {

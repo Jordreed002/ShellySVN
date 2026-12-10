@@ -25,7 +25,7 @@ const DEFAULT_SSL_FAILURES = ALLOWED_SSL_FAILURES.join(',');
  * Defined here (not the executor) so the runner can recognise it without an
  * import cycle: the executor already imports the runner.
  */
-export const SVN_NETWORK_SUSPENDED_ABORT_CODE = 'SVN_NETWORK_SUSPENDED';
+const SVN_NETWORK_SUSPENDED_ABORT_CODE = 'SVN_NETWORK_SUSPENDED';
 
 export function createSvnNetworkSuspendedError(): Error & { code: string } {
   return Object.assign(new Error('SVN network operations suspended while the system sleeps'), {
@@ -38,7 +38,7 @@ export const DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES = 1024 * 1024;
 const PROGRESS_MUTATION_COMMANDS = new Set(['checkout', 'commit', 'merge', 'switch', 'update']);
 
 /** Bounded grace period when killing every child during app shutdown. */
-export const SHUTDOWN_TERMINATION_GRACE_MS = 1_500;
+const SHUTDOWN_TERMINATION_GRACE_MS = 1_500;
 
 /**
  * Every spawned SVN child, so app shutdown can reap processes that no

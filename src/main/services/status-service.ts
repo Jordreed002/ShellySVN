@@ -8,7 +8,7 @@ import { getWorstSvnStatus } from '@shared/svn-status-folders';
 
 export const DEEP_STATUS_CACHE_TTL_MS = 2 * 60 * 1000;
 export const DEEP_STATUS_CACHE_MAX_ENTRIES = 500;
-export const DEEP_STATUS_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const DEEP_STATUS_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
 export interface DeepStatusSnapshot {
   filesystem: FsStatusResult;

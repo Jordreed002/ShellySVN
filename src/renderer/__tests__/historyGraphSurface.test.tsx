@@ -11,7 +11,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { HistorySurface } from '../src/routes/history/index';
+import { HistorySurface } from '../src/components/history/HistorySurface';
 
 // jsdom does no layout, so the real virtualizer sees a zero-height scroll
 // element and renders no rows. Stub it to render every row — the repo's

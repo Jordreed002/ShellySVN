@@ -40,6 +40,7 @@
     "src/renderer/src/components/files/useWorkingCopyTreePane.ts",
     "src/renderer/src/components/files/WorkingCopyProblemsDialog.tsx",
     "src/renderer/src/components/files/WorkingCopyTree.tsx",
+    "src/renderer/src/components/history/HistorySurface.tsx",
     "src/renderer/src/components/history/LogFilterBar.tsx",
     "src/renderer/src/components/history/LogSortHeader.tsx",
     "src/renderer/src/components/history/RevisionDiffDialog.tsx",
@@ -57,7 +58,6 @@
     "src/renderer/src/components/layout/QuickActionsMenu.tsx",
     "src/renderer/src/components/layout/repositoryPill.ts",
     "src/renderer/src/components/layout/RepositoryPillButton.tsx",
-    "src/renderer/src/components/layout/RepositoryPillControl.tsx",
     "src/renderer/src/components/layout/shellIconButton.ts",
     "src/renderer/src/components/layout/TabBar.tsx",
     "src/renderer/src/components/layout/TitlebarControls.tsx",
@@ -13143,8 +13143,8 @@
       "text": "(loadViewMode); const [diffRevision, setDiffRevision] = useState",
       "occurrences": [
         {
-          "file": "src/renderer/src/routes/history/index.tsx",
-          "line": 27
+          "file": "src/renderer/src/components/history/HistorySurface.tsx",
+          "line": 25
         }
       ]
     },
@@ -17733,8 +17733,8 @@
       "text": "(null); const [selectedRevision, setSelectedRevision] = useState",
       "occurrences": [
         {
-          "file": "src/renderer/src/routes/history/index.tsx",
-          "line": 28
+          "file": "src/renderer/src/components/history/HistorySurface.tsx",
+          "line": 26
         }
       ]
     },
@@ -23931,8 +23931,8 @@
       "text": "Select a revision to read its message and show changes",
       "occurrences": [
         {
-          "file": "src/renderer/src/routes/history/index.tsx",
-          "line": 51
+          "file": "src/renderer/src/components/history/HistorySurface.tsx",
+          "line": 49
         }
       ]
     },
@@ -28594,7 +28594,7 @@
       "occurrences": [
         {
           "file": "src/renderer/src/routes/history/index.tsx",
-          "line": 89
+          "line": 9
         }
       ]
     },
@@ -28959,16 +28959,6 @@
         {
           "file": "src/renderer/src/lib/queryTimeout.ts",
           "line": 75
-        }
-      ]
-    },
-    {
-      "key": "void.right.click.hook.86.opens.the.per.wc.quick.actions.in.the.layout.oncontextmenu.event.react.mouseevent",
-      "text": "void; /** Right-click hook (#86): opens the per-WC quick actions in the Layout. */ onContextMenu?: (event: React.MouseEvent",
-      "occurrences": [
-        {
-          "file": "src/renderer/src/components/layout/RepositoryPillControl.tsx",
-          "line": 14
         }
       ]
     },

@@ -40,6 +40,11 @@ bun run test:e2e:ui                  # Playwright interactive UI
 bun run verify:svn-workflows         # IPC contract + workflow scripts + "real" vitest config
 ```
 
+Knip checks both the full project and the production entry points against
+`knip-baseline.json`. Production-only findings include code and exports used by
+tests and development tools. Keep baseline entries specific to the finding and
+review new findings before updating the baseline.
+
 ### SVN test infrastructure
 
 Tests that need a real server run against the docker lab:

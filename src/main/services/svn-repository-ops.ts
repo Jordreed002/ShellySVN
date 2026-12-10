@@ -84,7 +84,7 @@ export function appendExportOptions(args: string[], options?: SvnExportOptions):
 }
 
 /** Append the optional import payload field (`--no-ignore`) to an `svn import` argv. */
-export function appendImportOptions(args: string[], options?: SvnImportOptions): string[] {
+function appendImportOptions(args: string[], options?: SvnImportOptions): string[] {
   if (options?.noIgnore === true) args.push('--no-ignore');
   return args;
 }
