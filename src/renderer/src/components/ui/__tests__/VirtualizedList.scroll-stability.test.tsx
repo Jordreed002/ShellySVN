@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent, act } from '@testing-library/react';
+import { render, fireEvent, act, cleanup } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 import { VirtualizedTree, VirtualizedFileList, type TreeNode } from '../VirtualizedList';
@@ -25,6 +25,7 @@ const EXPANDED_ROOT = new Set(['/root']);
 let offsetHeightSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   offsetHeightSpy = vi
     .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
     .mockImplementation(function (this: HTMLElement) {
@@ -35,7 +36,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  offsetHeightSpy.mockRestore();
+  try {
+    // Let TanStack's debounced scroll-end callbacks finish before jsdom shuts down.
+    act(() => vi.runOnlyPendingTimers());
+  } finally {
+    cleanup();
+    offsetHeightSpy.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 function getScrollContainer(): HTMLElement {
