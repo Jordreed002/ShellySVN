@@ -68,20 +68,16 @@ export const SAMPLE_TREE: Readonly<Record<string, string>> = {
   ].join('\n'),
 };
 
-const WINDOWS_DRIVE_PATH = /^([A-Za-z]:)[\\/](.*)$/;
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
 
 /**
  * Pure: svn-compatible `file://` URL for a local repository directory.
- * Windows drive paths get their separators normalized before encoding —
- * `pathToFileURL` would otherwise percent-encode backslashes (`%5C`), which
- * svn cannot use — and the drive form is honored on every host platform.
+ * Interpret drive paths as Windows paths even on a POSIX host.
  */
 export function localRepositoryUrl(repositoryPath: string): string {
-  const drive = WINDOWS_DRIVE_PATH.exec(repositoryPath.trim());
-  const normalized = drive
-    ? `${drive[1]}/${drive[2].replaceAll('\\', '/')}`
-    : resolve(repositoryPath);
-  return pathToFileURL(normalized).href;
+  const trimmed = repositoryPath.trim();
+  if (WINDOWS_DRIVE_PATH.test(trimmed)) return pathToFileURL(trimmed, { windows: true }).href;
+  return pathToFileURL(resolve(repositoryPath)).href;
 }
 
 /** Pure: trunk URL of a repository root URL, built with the shared URL utils. */

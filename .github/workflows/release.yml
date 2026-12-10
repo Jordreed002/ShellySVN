@@ -102,7 +102,7 @@ jobs:
             artifact-name: svn-darwin-x64
           - platform: darwin
             arch: arm64
-            runner: macos-14
+            runner: macos-15
             artifact-name: svn-darwin-arm64
           - platform: linux
             arch: x64
@@ -217,7 +217,7 @@ jobs:
             artifact-name: shelly-engine-darwin-x64
           - platform: darwin
             arch: arm64
-            runner: macos-14
+            runner: macos-15
             target: bun-darwin-arm64
             ext: ''
             artifact-name: shelly-engine-darwin-arm64
@@ -301,7 +301,7 @@ jobs:
           - arch: x64
             runner: macos-15-intel
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
 
     steps:
       - name: Checkout

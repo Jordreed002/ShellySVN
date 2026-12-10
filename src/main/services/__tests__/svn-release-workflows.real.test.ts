@@ -16,6 +16,8 @@ const mockState = vi.hoisted(() => ({
   getSvnExecutionContext: vi.fn(),
 }));
 
+vi.mock('electron', () => ({ app: {}, shell: {} }));
+
 vi.mock('../../settings-manager', () => ({
   getSettingsManager: () => ({
     ready: vi.fn().mockResolvedValue(undefined),

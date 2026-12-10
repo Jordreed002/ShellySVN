@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
@@ -742,7 +742,7 @@ describe('svn-executor', () => {
   });
 
   describe('per-working-copy proxy/credential routing (#90 / item #11)', () => {
-    const WC_ROOT = 'C:\\wc';
+    const WC_ROOT = resolve('/wc');
     const WC_PROXY = {
       enabled: true,
       host: 'wc-proxy.example.com',

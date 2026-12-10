@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { access, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 const mockState = vi.hoisted(() => ({
   executeHooksForType: vi.fn().mockResolvedValue({ allSucceeded: true }),
@@ -110,11 +111,13 @@ describe('svn-commit', () => {
   });
 
   it('adds selected unversioned targets before a normal commit', async () => {
-    const folder = 'C:\\wc\\assets\\icons\\social';
-    const child = `${folder}\\mastodon.svg`;
+    const root = resolve('/wc');
+    const folder = join(root, 'assets', 'icons', 'social');
+    const child = join(folder, 'mastodon.svg');
+    const tracked = join(root, 'tracked.css');
 
     const result = await commit(
-      ['C:\\wc\\tracked.css', folder, child],
+      [tracked, folder, child],
       'add social icons',
       [folder, child]
     );
@@ -128,7 +131,7 @@ describe('svn-commit', () => {
     ]);
     expect(mockState.runSvnText).toHaveBeenNthCalledWith(
       2,
-      ['commit', '-m', 'add social icons', '--', 'C:\\wc\\tracked.css', folder, child],
+      ['commit', '-m', 'add social icons', '--', tracked, folder, child],
       { trustSslFailures: false }
     );
   });

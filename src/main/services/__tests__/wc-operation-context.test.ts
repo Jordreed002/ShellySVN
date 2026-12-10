@@ -7,7 +7,7 @@
  * operations, and fail-safe degradation.
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const storeGet = vi.hoisted(() => vi.fn());
 vi.mock('../../ipc/store', () => ({
@@ -36,8 +36,8 @@ import {
   setWorkingCopyUrlLookup,
 } from '../wc-operation-context';
 
-/** A Windows-style working copy root with a `.svn` admin area. */
-const WC_ROOT = 'C:\\repos\\acme';
+/** A working-copy root with a `.svn` admin area. */
+const WC_ROOT = resolve('/repos/acme');
 const WC_ROOT_SVN = join(WC_ROOT, '.svn');
 
 function overridesPayload(entry: Record<string, unknown> | undefined) {

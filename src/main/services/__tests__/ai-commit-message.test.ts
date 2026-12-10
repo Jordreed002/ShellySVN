@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '@shared/types';
 import type { SafeStorage } from 'electron';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -423,6 +423,15 @@ describe('AI custom provider selection and status', () => {
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'shelly-ai-custom-'));
+    const binDir = join(directory, 'bin');
+    await mkdir(binDir);
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    await Promise.all(
+      ['codex', 'claude'].map((name) => writeFile(join(binDir, `${name}${suffix}`), '', { mode: 0o755 }))
+    );
+    vi.stubEnv('PATH', binDir);
+    vi.stubEnv('SHELL', '');
+    invalidateProviderExecutableCacheForTests();
     // The status cache is module state: every test starts with a clean probe.
     invalidateAiProviderStatusCache();
     cliProbeState.spawnCalls = 0;
@@ -442,6 +451,7 @@ describe('AI custom provider selection and status', () => {
     setProviderFetchForTests(undefined);
     clearApprovedPathsForTests();
     vi.unstubAllEnvs();
+    invalidateProviderExecutableCacheForTests();
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -684,77 +694,31 @@ describe('AI custom provider selection and status', () => {
   });
 
   it('reports a subscription Claude login as authenticated with account details', async () => {
-    // Hermetic executable resolution: fake CLIs on a temp PATH so the test
-    // passes on machines with neither CLI installed.
-    const binDir = await mkdtemp(join(tmpdir(), 'shelly-cli-bin-'));
-    const { writeFile, chmod } = await import('node:fs/promises');
-    for (const name of ['codex', 'claude']) {
-      const stub = join(binDir, name);
-      await writeFile(stub, '');
-      await writeFile(`${stub}.exe`, '');
-      if (process.platform !== 'win32') await chmod(stub, 0o755);
-    }
-    const previousPath = process.env.PATH;
-    process.env.PATH = binDir;
-    invalidateProviderExecutableCacheForTests();
-    invalidateAiProviderStatusCache();
     cliProbeState.claudeLoggedIn = true;
-    try {
-      const statuses = await getAiCommitProviders();
-      const claude = statuses.find((status) => status.provider === 'claude');
-      expect(claude).toMatchObject({
-        kind: 'cli',
-        available: true,
-        authenticated: true,
-        cliLoggedIn: true,
-        authMethod: 'claude.ai',
-        accountEmail: 'dev@example.com',
-        planLabel: 'Claude Team Subscription',
-      });
-      expect(claude?.reason).toBeUndefined();
-    } finally {
-      cliProbeState.claudeLoggedIn = false;
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
-      invalidateProviderExecutableCacheForTests();
-      invalidateAiProviderStatusCache();
-      await rm(binDir, { recursive: true, force: true });
-    }
+    const statuses = await getAiCommitProviders();
+    const claude = statuses.find((status) => status.provider === 'claude');
+    expect(claude).toMatchObject({
+      kind: 'cli',
+      available: true,
+      authenticated: true,
+      cliLoggedIn: true,
+      authMethod: 'claude.ai',
+      accountEmail: 'dev@example.com',
+      planLabel: 'Claude Team Subscription',
+    });
+    expect(claude?.reason).toBeUndefined();
   });
 
   it('refuses a CLI provider that is disabled in settings', async () => {
-    const binDir = await mkdtemp(join(tmpdir(), 'shelly-cli-bin-'));
-    const { writeFile, chmod } = await import('node:fs/promises');
-    for (const name of ['codex', 'claude']) {
-      const stub = join(binDir, name);
-      await writeFile(stub, '');
-      await writeFile(`${stub}.exe`, '');
-      if (process.platform !== 'win32') await chmod(stub, 0o755);
-    }
-    const previousPath = process.env.PATH;
-    process.env.PATH = binDir;
-    const previousSettings = customState.aiSettings;
-    customState.aiSettings = { ...previousSettings, provider: 'claude', disabledCliProviders: ['claude'] };
-    invalidateProviderExecutableCacheForTests();
-    invalidateAiProviderStatusCache();
+    customState.aiSettings = { ...baseSettings, provider: 'claude', disabledCliProviders: ['claude'] };
     cliProbeState.claudeLoggedIn = true;
-    try {
-      await expect(
-        generateAiCommitMessage({
-          operationId: 'cli-disabled-1',
-          workingCopyPath: directory,
-          paths: [join(directory, 'src/app.ts')],
-        })
-      ).rejects.toThrow(/\[provider_unavailable\] This CLI provider is disabled/);
-    } finally {
-      cliProbeState.claudeLoggedIn = false;
-      customState.aiSettings = previousSettings;
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
-      invalidateProviderExecutableCacheForTests();
-      invalidateAiProviderStatusCache();
-      await rm(binDir, { recursive: true, force: true });
-    }
+    await expect(
+      generateAiCommitMessage({
+        operationId: 'cli-disabled-1',
+        workingCopyPath: directory,
+        paths: [join(directory, 'src/app.ts')],
+      })
+    ).rejects.toThrow(/\[provider_unavailable\] This CLI provider is disabled/);
   });
 
   it('lists protocol catalog models re-tagged for a custom provider and none for unknown ids', async () => {
