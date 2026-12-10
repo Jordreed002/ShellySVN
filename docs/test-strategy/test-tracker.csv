@@ -3460,6 +3460,7 @@ J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/revpropFlo
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/revpropFlow.test.ts,validateRevpropValue,is false until the draft differs from the stored value,existing
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/revpropFlow.test.ts,validateRevpropValue,compares against the property actually selected,existing
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/revpropFlow.test.ts,validateRevpropValue,maps each property name to its value,existing
+J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/ShelfDialog.test.tsx,ShelfDialog (repo browser),cancels pending screen-reader announcements when the shelf dialog unmounts,existing
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/ShelfDialog.test.tsx,ShelfDialog (repo browser),"names the path on disk it will shelve, and the command scoped to it",existing
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/ShelfDialog.test.tsx,ShelfDialog (repo browser),refuses to shelve until a name is given,existing
 J3,unit,Repo Browser,src/renderer/src/features/repo-browser/__tests__/ShelfDialog.test.tsx,ShelfDialog (repo browser),shelves the selected path through the save IPC and reports success,existing

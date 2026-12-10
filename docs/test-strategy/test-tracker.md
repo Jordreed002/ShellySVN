@@ -7,11 +7,11 @@
 
 | Layer | Test files | Test cases |
 |---|---|---|
-| Unit | — | 4136 |
+| Unit | — | 4137 |
 | Integration / real | — | 14 |
 | Performance | — | 24 |
 | E2E | 18 | 109 |
-| **Total** | **437** | **4283** |
+| **Total** | **437** | **4284** |
 
 Counts come from source declarations. Use Vitest and Playwright discovery for runnable case counts.
 
@@ -28,7 +28,7 @@ Counts come from source declarations. Use Vitest and Playwright discovery for ru
 | J13 — Diagnostics & recovery | 30 |
 | J14 — App lifecycle & integrations | 350 |
 | J2 — Repository checkout | 182 |
-| J3 — Repository browsing | 249 |
+| J3 — Repository browsing | 250 |
 | J4 — Daily edit & commit loop | 351 |
 | J5 — Update & stay in sync | 34 |
 | J6 — Conflict resolution | 103 |
@@ -60,7 +60,7 @@ Counts come from source declarations. Use Vitest and Playwright discovery for ru
 |---|---|
 | unit / Uncategorized | 2101 |
 | unit / Settings | 314 |
-| unit / Repo Browser | 244 |
+| unit / Repo Browser | 245 |
 | unit / Shared/Core | 202 |
 | unit / Commit | 180 |
 | unit / Properties | 167 |

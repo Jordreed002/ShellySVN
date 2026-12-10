@@ -161,20 +161,25 @@ export function AccessibleDialog({
 
   // Announce dialog to screen readers
   useEffect(() => {
-    if (isOpen && title) {
-      const titleText = typeof title === 'string' ? title : 'Dialog opened';
-      // Small delay to ensure focus trap has run
-      setTimeout(() => {
-        const announcer = document.getElementById('sr-announcer');
-        if (announcer) {
-          announcer.setAttribute('aria-live', 'assertive');
-          announcer.textContent = `${titleText} dialog opened`;
-          setTimeout(() => {
-            announcer.textContent = '';
-          }, 1000);
-        }
-      }, 100);
-    }
+    if (!isOpen || !title) return;
+    const announcer = document.getElementById('sr-announcer');
+    if (!announcer) return;
+
+    const titleText = typeof title === 'string' ? title : 'Dialog opened';
+    const announcement = document.createTextNode(`${titleText} dialog opened`);
+    let clearTimer: ReturnType<typeof setTimeout> | undefined;
+    // Give the focus trap time to run before updating the live region.
+    const announceTimer = setTimeout(() => {
+      announcer.setAttribute('aria-live', 'assertive');
+      announcer.replaceChildren(announcement);
+      clearTimer = setTimeout(() => announcement.remove(), 1000);
+    }, 100);
+
+    return () => {
+      clearTimeout(announceTimer);
+      clearTimeout(clearTimer);
+      announcement.remove();
+    };
   }, [isOpen, title]);
 
   if (!isOpen) return null;

@@ -30,6 +30,28 @@ describe('ShelfDialog (repo browser)', () => {
 
   afterEach(cleanup);
 
+  it('cancels pending screen-reader announcements when the shelf dialog unmounts', () => {
+    vi.useFakeTimers();
+    const announcer = document.createElement('div');
+    announcer.id = 'sr-announcer';
+    document.body.append(announcer);
+    try {
+      renderDialog().unmount();
+      vi.advanceTimersByTime(100);
+      expect(announcer.textContent).toBe('');
+
+      const dialog = renderDialog();
+      vi.advanceTimersByTime(100);
+      expect(announcer.textContent).toContain('dialog opened');
+      dialog.unmount();
+      expect(announcer.textContent).toBe('');
+    } finally {
+      cleanup();
+      announcer.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it('names the path on disk it will shelve, and the command scoped to it', () => {
     renderDialog();
 
