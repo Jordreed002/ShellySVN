@@ -29,15 +29,21 @@ vi.mock('../svn-mutation-queue', () => ({
 }));
 
 import {
+  appendExportOptions,
   copyRepositoryItem,
   createRemoteFolder,
   deleteRemoteItem,
+  exportRepository,
+  exportRepositoryWithProgress,
+  importRepository,
+  importRepositoryWithProgress,
   mergeRepositoryRange,
   moveRemoteItem,
   relocateWorkingCopy,
   resolveConflict,
   switchWorkingCopy,
 } from '../svn-repository-ops';
+import { runSvnOperationWithProgress } from '../svn-progress';
 
 function infoXml(
   url: string,
@@ -288,6 +294,102 @@ describe('svn-repository-ops createRemoteFolder', () => {
       { credentials }
     );
   });
+
+  it('encodes unicode folder names exactly once without double-encoding literal percents', async () => {
+    mockState.runSvnText.mockImplementation(async (args: string[]) => {
+      const target = args.at(-1) || '';
+      if (args[0] === 'info' && target === 'svn://svn.example.com/repo/trunk') {
+        return infoXml(target);
+      }
+      if (args[0] === 'info') throw new Error('svn: E160013: Path not found');
+      return 'Committed revision 56.';
+    });
+
+    await createRemoteFolder('svn://svn.example.com/repo/trunk', 'Répo Dir', 'msg');
+    expect(mockState.runSvnText).toHaveBeenLastCalledWith(
+      [
+        'mkdir',
+        '-m',
+        'msg',
+        '--non-interactive',
+        '--',
+        'svn://svn.example.com/repo/trunk/R%C3%A9po%20Dir',
+      ],
+      { credentials: undefined }
+    );
+
+    // A folder literally named `50% off` must escape the percent (`%25`),
+    // otherwise SVN decodes `%20 o...` and creates the wrong name.
+    await createRemoteFolder('svn://svn.example.com/repo/trunk', '50% off', 'msg');
+    expect(mockState.runSvnText).toHaveBeenLastCalledWith(
+      [
+        'mkdir',
+        '-m',
+        'msg',
+        '--non-interactive',
+        '--',
+        'svn://svn.example.com/repo/trunk/50%25%20off',
+      ],
+      { credentials: undefined }
+    );
+  });
+
+  it('canonicalizes IDN and IPv6 parents before building the child URL', async () => {
+    mockState.runSvnText.mockImplementation(async (args: string[]) => {
+      const target = args.at(-1) || '';
+      if (args[0] === 'info' && target === 'svn://xn--hst-sna/repo') {
+        return infoXml(target);
+      }
+      if (args[0] === 'info') throw new Error('svn: E160013: Path not found');
+      return 'Committed revision 56.';
+    });
+
+    await createRemoteFolder('svn://HÖST:3690/repo/', 'trunk', 'msg');
+
+    expect(mockState.runSvnText).toHaveBeenCalledWith(
+      ['info', '--xml', '--non-interactive', '--', 'svn://xn--hst-sna/repo'],
+      { credentials: undefined }
+    );
+    expect(mockState.runSvnText).toHaveBeenLastCalledWith(
+      ['mkdir', '-m', 'msg', '--non-interactive', '--', 'svn://xn--hst-sna/repo/trunk'],
+      { credentials: undefined }
+    );
+  });
+
+  it('creates the first folder in an empty r0 repository', async () => {
+    // A repository with zero commits still answers `svn info` for its root
+    // with revision 0, repository uuid, and root URL — folder creation must
+    // work without tripping over the r0 identity.
+    mockState.runSvnText.mockImplementation(async (args: string[]) => {
+      const target = args.at(-1) || '';
+      if (args[0] === 'info' && /\/trunk$/.test(target)) {
+        throw new Error('svn: E160013: Path not found');
+      }
+      if (args[0] === 'info') {
+        return `<info><entry kind="dir" path="." revision="0"><url>${target}</url><repository><root>${target}</root><uuid>empty-uuid</uuid></repository><commit revision="0"><date>2026-08-23T00:00:00.000Z</date></commit></entry></info>`;
+      }
+      return 'Committed revision 1.';
+    });
+
+    await expect(
+      createRemoteFolder('file:///tmp/empty-repo', 'trunk', 'Bootstrap layout')
+    ).resolves.toEqual({
+      success: true,
+      revision: 1,
+      output: 'Committed revision 1.',
+    });
+    expect(mockState.runSvnText).toHaveBeenLastCalledWith(
+      [
+        'mkdir',
+        '-m',
+        'Bootstrap layout',
+        '--non-interactive',
+        '--',
+        'file:///tmp/empty-repo/trunk',
+      ],
+      { credentials: undefined }
+    );
+  });
 });
 
 describe('svn-repository-ops deleteRemoteItem', () => {
@@ -426,6 +528,63 @@ describe('svn-repository-ops moveRemoteItem', () => {
       error: 'Remote move source and destination must belong to the same repository.',
     });
     expect(mockState.runSvnText).not.toHaveBeenCalledWith(expect.arrayContaining(['move']));
+  });
+
+  it('rejects moves into themselves across encoding and host spellings', async () => {
+    // %20 vs a raw space and http default-port spelling refer to the same
+    // path; the raw-string prefix check used to miss this.
+    await expect(
+      moveRemoteItem(
+        'https://example.test/svn/repo/trunk/Old%20Folder',
+        'https://EXAMPLE.test:443/svn/repo/trunk/Old Folder/inner',
+        'msg'
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      error: 'A repository folder cannot be moved inside itself.',
+    });
+
+    await expect(
+      moveRemoteItem(
+        'svn://svn.example.com:3690/repo/trunk/',
+        'svn://svn.example.com/repo/trunk',
+        'msg'
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      error: 'Remote move destination must be different from the source.',
+    });
+    expect(mockState.runSvnText).not.toHaveBeenCalled();
+  });
+
+  it('normalizes remote move source and destination before invoking svn', async () => {
+    mockState.runSvnText.mockImplementation(async (args: string[]) => {
+      const target = args.at(-1) || '';
+      if (args[0] === 'info' && target.endsWith('/Neu')) {
+        throw new Error('svn: E160013: Path not found');
+      }
+      if (args[0] === 'info') return infoXml(target);
+      return 'Committed revision 58.';
+    });
+
+    await moveRemoteItem(
+      'svn://HÖST:3690/repo/trunk/Old Dir',
+      'svn://xn--hst-sna/repo/trunk/Neu',
+      'msg'
+    );
+
+    expect(mockState.runSvnText).toHaveBeenLastCalledWith(
+      [
+        'move',
+        '-m',
+        'msg',
+        '--non-interactive',
+        '--',
+        'svn://xn--hst-sna/repo/trunk/Old%20Dir',
+        'svn://xn--hst-sna/repo/trunk/Neu',
+      ],
+      { credentials: undefined }
+    );
   });
 });
 
@@ -603,6 +762,185 @@ describe('svn-repository-ops resolveConflict', () => {
       2,
       ['status', '--xml', '--', 'C:\\wc\\conflict.txt'],
       { trustSslFailures: false }
+    );
+  });
+
+  it('passes an explicit recursive depth when accepting a directory tree change', async () => {
+    await expect(
+      resolveConflict('C:\\wc\\conflicted-folder', 'theirs-full', 'infinity')
+    ).resolves.toEqual({ success: true });
+
+    expect(mockState.runSvnText).toHaveBeenNthCalledWith(
+      1,
+      [
+        'resolve',
+        '--accept',
+        'theirs-full',
+        '--depth',
+        'infinity',
+        '--',
+        'C:\\wc\\conflicted-folder',
+      ],
+      { trustSslFailures: false }
+    );
+  });
+
+  it('uses SVN interactive choice a for an incoming deletion with no --accept equivalent', async () => {
+    await expect(
+      resolveConflict('C:\\wc\\conflicted-folder', 'incoming-deletion')
+    ).resolves.toEqual({ success: true });
+
+    expect(mockState.runSvnText).toHaveBeenNthCalledWith(
+      1,
+      ['resolve', '--', 'C:\\wc\\conflicted-folder'],
+      { trustSslFailures: false, stdinInput: 'a' }
+    );
+  });
+});
+
+describe('svn-repository-ops export/import options', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockState.runSvnText.mockResolvedValue('Exported revision 12.\n');
+  });
+
+  describe('appendExportOptions (pure validation)', () => {
+    it('maps every optional field to its svn flag', () => {
+      expect(
+        appendExportOptions(['export', '--non-interactive'], {
+          depth: 'files',
+          ignoreExternals: true,
+          nativeEol: 'CRLF',
+          force: true,
+        })
+      ).toEqual([
+        'export',
+        '--non-interactive',
+        '--depth',
+        'files',
+        '--ignore-externals',
+        '--native-eol',
+        'CRLF',
+        '--force',
+      ]);
+    });
+
+    it('leaves the argv untouched for missing or falsey fields', () => {
+      expect(appendExportOptions(['export'])).toEqual(['export']);
+      expect(
+        appendExportOptions(['export'], { ignoreExternals: false, force: false })
+      ).toEqual(['export']);
+    });
+
+    it.each(['deep', 'Infinity', 'immediates ', '', 'files\n'] as const)(
+      'rejects an invalid depth %j before any spawn',
+      (depth) => {
+        expect(() => appendExportOptions(['export'], { depth: depth as never })).toThrow(
+          /Invalid export depth/
+        );
+      }
+    );
+
+    it.each(['lf', 'LF\r', 'native', '', 'CRLF '] as const)(
+      'rejects an invalid native EOL %j before any spawn',
+      (nativeEol) => {
+        expect(() => appendExportOptions(['export'], { nativeEol: nativeEol as never })).toThrow(
+          /Invalid export native EOL/
+        );
+      }
+    );
+  });
+
+  it('builds the full export argv with options and revision', async () => {
+    await exportRepository('https://example.test/svn/trunk', '/out', '7', {
+      depth: 'immediates',
+      ignoreExternals: true,
+    });
+
+    expect(mockState.runSvnText).toHaveBeenCalledWith([
+      'export',
+      '--non-interactive',
+      '-r',
+      '7',
+      '--depth',
+      'immediates',
+      '--ignore-externals',
+      '--',
+      'https://example.test/svn/trunk',
+      '/out',
+    ]);
+  });
+
+  it('hands the options argv to the progress runner', async () => {
+    const event = {} as never;
+    await exportRepositoryWithProgress(event, 'op1', 'https://example.test/svn/trunk', '/out', undefined, {
+      nativeEol: 'LF',
+      force: true,
+    });
+
+    expect(vi.mocked(runSvnOperationWithProgress)).toHaveBeenCalledWith(
+      event,
+      'op1',
+      'export',
+      [
+        'export',
+        '--non-interactive',
+        '--native-eol',
+        'LF',
+        '--force',
+        '--',
+        'https://example.test/svn/trunk',
+        '/out',
+      ]
+    );
+  });
+
+  it('appends --no-ignore to imports only when requested', async () => {
+    await importRepository('/src', 'https://example.test/svn/trunk', 'msg', { noIgnore: true });
+    expect(mockState.runSvnText).toHaveBeenCalledWith([
+      'import',
+      '-m',
+      'msg',
+      '--non-interactive',
+      '--no-ignore',
+      '--',
+      '/src',
+      'https://example.test/svn/trunk',
+    ]);
+
+    mockState.runSvnText.mockClear();
+    await importRepository('/src', 'https://example.test/svn/trunk', 'msg');
+    expect(mockState.runSvnText).toHaveBeenCalledWith([
+      'import',
+      '-m',
+      'msg',
+      '--non-interactive',
+      '--',
+      '/src',
+      'https://example.test/svn/trunk',
+    ]);
+  });
+
+  it('passes the no-ignore flag through the progress import path', async () => {
+    const event = {} as never;
+    await importRepositoryWithProgress(event, 'op1', '/src', 'https://example.test/svn/trunk', 'msg', {
+      noIgnore: true,
+    });
+
+    expect(vi.mocked(runSvnOperationWithProgress)).toHaveBeenCalledWith(
+      event,
+      'op1',
+      'import',
+      [
+        'import',
+        '-m',
+        'msg',
+        '--non-interactive',
+        '--no-ignore',
+        '--',
+        '/src',
+        'https://example.test/svn/trunk',
+      ]
     );
   });
 });

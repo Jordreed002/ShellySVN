@@ -1,3 +1,4 @@
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -5,6 +6,7 @@ import { X, User, Search, Loader2, ExternalLink } from 'lucide-react';
 import { useIssueTrackerConfig } from '@renderer/hooks/useIssueTrackerConfig';
 import { extractIssueLinks, type IssueLink } from '@renderer/utils/issueTracker';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
+import { svnBlame, svnLogBlameContext } from '@renderer/lib/queryKeys';
 
 interface BlameViewerProps {
   isOpen: boolean;
@@ -48,13 +50,13 @@ export function BlameViewer({
     isLoading,
     error,
   } = useQuery({
-    queryKey: ['svn:blame', filePath, startRevision, endRevision],
+    queryKey: svnBlame(filePath, startRevision, endRevision),
     queryFn: async ({ signal }): Promise<BlameLine[]> => {
       const startRev = startRevision ? parseInt(startRevision, 10) : undefined;
       const endRev = endRevision ? parseInt(endRevision, 10) : undefined;
 
       const result = assertSuccessfulSvnRead(
-        await window.api.svn.blame(filePath, startRev, endRev, { signal })
+        await window.api.svn.blame(filePath, startRev, endRev, svnReadCancellation(signal))
       );
 
       return result.lines.map((line) => ({
@@ -88,7 +90,7 @@ export function BlameViewer({
   );
 
   const { data: logData } = useQuery({
-    queryKey: ['svn:log:blame-context', filePath, revisions.join(','), issueTrackerConfig],
+    queryKey: svnLogBlameContext(filePath, revisions.join(','), issueTrackerConfig),
     queryFn: async ({ signal }) =>
       assertSuccessfulSvnRead(
         await window.api.svn.log(
@@ -97,7 +99,7 @@ export function BlameViewer({
           undefined,
           undefined,
           false,
-          { signal }
+          svnReadCancellation(signal)
         )
       ),
     enabled: isOpen && !!filePath && revisions.length > 0,

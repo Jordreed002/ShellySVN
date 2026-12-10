@@ -1,11 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { CommitHistory } from '@renderer/components/CommitHistory';
 import { RouteErrorBoundary } from '@renderer/components/ErrorBoundary';
+import { HistorySurface } from '@renderer/components/history/HistorySurface';
 
 export const Route = createFileRoute('/history/')({
   component: () => (
     <RouteErrorBoundary routeName="History">
-      <CommitHistory />
+      <HistorySurface />
     </RouteErrorBoundary>
   ),
   validateSearch: (search: Record<string, unknown>) => {

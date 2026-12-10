@@ -94,6 +94,13 @@ export async function beginAuthSession(ownerId: number, request: AuthSessionRequ
   if (request.persistence !== 'session' && request.persistence !== 'stored') {
     throw new Error('Invalid credential persistence');
   }
+  // A stored credential with an empty password is never intentional — it
+  // overwrites a good saved password with one that can never authenticate
+  // (observed: an auth prompt that only required a username). Session-only
+  // empty credentials stay allowed for anonymous-access flows.
+  if (request.persistence === 'stored' && request.password.trim().length === 0) {
+    throw new Error('A password is required to save credentials');
+  }
   const cache = getAuthCache();
   await cache.ready();
   const persistent = request.persistence === 'stored' && cache.isEncryptionAvailable();
@@ -138,4 +145,22 @@ export function clearAuthSessions(ownerId?: number): void {
     return;
   }
   for (const [id, record] of sessions) if (record.ownerId === ownerId) sessions.delete(id);
+}
+
+/**
+ * Non-secret session summary for settings diagnostics (backlog item #37):
+ * counts only — usernames, realms, and passwords never enter diagnostics.
+ */
+export function getAuthSessionStats(): { active: number; persistent: number } {
+  const now = Date.now();
+  let active = 0;
+  let persistent = 0;
+  for (const record of sessions.values()) {
+    if (record.expiresAt !== null && record.expiresAt <= now) {
+      continue; // Expired; pending lazy eviction, not reported as active.
+    }
+    active += 1;
+    if (record.persistent) persistent += 1;
+  }
+  return { active, persistent };
 }

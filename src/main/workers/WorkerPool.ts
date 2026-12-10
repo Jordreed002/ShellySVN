@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync } from 'fs';
+import { mkdirSync } from 'fs';
 import { cpus } from 'os';
 import { basename, join } from 'path';
 import { Worker } from 'worker_threads';
 import { isDeepStrictEqual } from 'util';
+import { forceTerminateProcessTree, PROCESS_TERMINATION_GRACE_MS } from '../utils/process-tree';
 
 import type {
   WorkerJobName,
@@ -51,8 +52,9 @@ interface ActiveJob {
   name: WorkerJobName;
   payload: WorkerJobPayloadMap[WorkerJobName];
   worker: Worker;
-  timeout: NodeJS.Timeout | null;
-  cancellationTimeout: NodeJS.Timeout | null;
+  cancel: (error: Error) => void;
+  cancellationError: Error | undefined;
+  finished: Promise<void>;
   resolve: (result: WorkerJobResultMap[WorkerJobName]) => void;
   reject: (error: Error) => void;
   onProgress?: (progress: WorkerProgressEvent) => void;
@@ -69,7 +71,7 @@ export interface WorkerPoolOptions {
 
 export const DEFAULT_MAX_QUEUED_WORKER_JOBS = 1000;
 export const DEFAULT_BACKGROUND_WORKER_AGING_MS = 5_000;
-export const DEFAULT_WORKER_CANCELLATION_GRACE_MS = 1_000;
+export const DEFAULT_WORKER_CANCELLATION_GRACE_MS = PROCESS_TERMINATION_GRACE_MS + 1_000;
 export const DEFAULT_READ_WORKER_TIMEOUT_MS = 5 * 60_000;
 
 const COALESCIBLE_READ_JOBS = new Set<WorkerJobName>([
@@ -90,20 +92,11 @@ function getDefaultWorkerCount(): number {
 }
 
 function getDefaultWorkerScript(): string {
-  const builtWorkerScript = join(__dirname, 'workers', 'svn-worker.js');
-  if (existsSync(builtWorkerScript)) {
-    return builtWorkerScript;
-  }
-
   if (basename(__dirname) !== 'workers') {
-    const projectBuiltWorkerScript = join(process.cwd(), 'out', 'main', 'workers', 'svn-worker.js');
-    if (existsSync(projectBuiltWorkerScript)) {
-      return projectBuiltWorkerScript;
-    }
-
-    return builtWorkerScript;
+    return join(__dirname, 'workers', 'svn-worker.js');
   }
 
+  // Unit/integration tests import the TypeScript source directly.
   const sourceWorkerScript = join(__dirname, 'svn-worker.ts');
   const testWorkerScript = join(process.cwd(), 'tmp', 'workers', 'svn-worker.cjs');
 
@@ -141,6 +134,9 @@ export class WorkerPool {
   private readonly queue: QueuedJob[] = [];
   private readonly activeJobs = new Map<string, ActiveJob>();
   private readonly workers = new Set<Worker>();
+  private readonly workerProcesses = new Map<Worker, Set<number>>();
+  private readonly retiringWorkers = new Map<Worker, Promise<void>>();
+  private readonly pendingCancellations = new Map<string, number>();
   private shuttingDown = false;
 
   constructor(options: WorkerPoolOptions = {}) {
@@ -166,9 +162,17 @@ export class WorkerPool {
         return;
       }
 
+      const cancellationExpires = this.pendingCancellations.get(id) ?? 0;
+      this.pendingCancellations.delete(id);
+      if (Date.now() < cancellationExpires) {
+        reject(new WorkerJobCancelledError());
+        return;
+      }
+
       const activeJob = this.activeJobs.get(id);
       if (
         activeJob &&
+        !activeJob.cancellationError &&
         joinExisting &&
         activeJob.name === name &&
         isDeepStrictEqual(activeJob.payload, payload)
@@ -241,16 +245,20 @@ export class WorkerPool {
       return false;
     }
 
-    // oxlint-disable-next-line eslint-plugin-unicorn(require-post-message-target-origin)
-    active.worker.postMessage({ type: 'cancel', id });
-    active.cancellationTimeout ??= setTimeout(() => {
-      const current = this.activeJobs.get(id);
-      if (!current || current !== active) return;
-      this.workers.delete(active.worker);
-      void active.worker.terminate();
-      active.reject(new WorkerJobCancelledError());
-    }, this.cancellationGraceMs);
+    active.cancel(new WorkerJobCancelledError());
     return true;
+  }
+
+  cancelRequest(id: string): boolean {
+    if (this.cancel(id)) return true;
+    // IPC handlers can be resolving credentials or the SVN executable before
+    // they submit the job. Bound the memory used for those one-shot IDs.
+    this.pendingCancellations.set(id, Date.now() + 60_000);
+    if (this.pendingCancellations.size > this.maxQueuedJobs) {
+      const oldestId = this.pendingCancellations.keys().next().value;
+      if (oldestId !== undefined) this.pendingCancellations.delete(oldestId);
+    }
+    return false;
   }
 
   getStateForTests() {
@@ -278,7 +286,7 @@ export class WorkerPool {
   }
 
   private startNext() {
-    while (this.activeJobs.size < this.maxWorkers && this.queue.length > 0) {
+    while (!this.shuttingDown && this.activeJobs.size < this.maxWorkers && this.queue.length > 0) {
       this.sortQueue();
       const worker = this.getIdleWorker() ?? this.createWorker();
       if (!worker) {
@@ -305,12 +313,24 @@ export class WorkerPool {
       return null;
     }
 
-    const worker = new Worker(this.workerScript);
+    const worker = new Worker(this.workerScript, { workerData: { shellySvnWorkerPool: true } });
+    const processes = new Set<number>();
     this.workers.add(worker);
+    this.workerProcesses.set(worker, processes);
 
     worker.on('message', (message: WorkerChildMessage) => {
+      if (message.type === 'svn-process') {
+        if (message.running) processes.add(message.pid);
+        else processes.delete(message.pid);
+        return;
+      }
       const active = this.activeJobs.get(message.id);
       if (!active || active.worker !== worker) return;
+      if (this.retiringWorkers.has(worker)) return;
+      if (active.cancellationError) {
+        if (message.type !== 'progress') active.reject(active.cancellationError);
+        return;
+      }
 
       if (message.type === 'progress') {
         active.onProgress?.(message.progress);
@@ -318,25 +338,18 @@ export class WorkerPool {
           subscriber.onProgress?.(message.progress);
         }
       } else if (message.type === 'result') {
-        this.resolveJob(message.id, message.result as WorkerJobResultMap[WorkerJobName]);
+        active.resolve(message.result);
       } else {
-        this.rejectJob(message.id, new Error(message.error));
+        active.reject(new Error(message.error));
       }
     });
 
     worker.on('error', (error) => {
-      this.workers.delete(worker);
-      this.rejectJobsForWorker(worker, error);
-      void worker.terminate();
-      this.startNext();
+      void this.retireWorker(worker, error);
     });
 
     worker.on('exit', (code) => {
-      this.workers.delete(worker);
-      if (!this.shuttingDown) {
-        this.rejectJobsForWorker(worker, new Error(`Worker exited with code ${code}`));
-      }
-      this.startNext();
+      void this.retireWorker(worker, new Error(`Worker exited with code ${code}`), true);
     });
 
     return worker;
@@ -346,6 +359,10 @@ export class WorkerPool {
     let settled = false;
     let timeout: NodeJS.Timeout | null = null;
     let cancellationTimeout: NodeJS.Timeout | null = null;
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
 
     const cleanup = () => {
       if (timeout) {
@@ -355,6 +372,7 @@ export class WorkerPool {
         clearTimeout(cancellationTimeout);
       }
       this.activeJobs.delete(job.id);
+      finish();
       this.startNext();
     };
 
@@ -378,24 +396,19 @@ export class WorkerPool {
       }
     };
 
-    if (job.timeoutMs && job.timeoutMs > 0) {
-      timeout = setTimeout(() => {
+    const active: ActiveJob = {
+      worker,
+      finished,
+      cancellationError: undefined,
+      cancel: (error) => {
+        if (active.cancellationError) return;
+        active.cancellationError = error;
+        if (timeout) clearTimeout(timeout);
         // oxlint-disable-next-line eslint-plugin-unicorn(require-post-message-target-origin)
         worker.postMessage({ type: 'cancel', id: job.id });
-        this.workers.delete(worker);
-        void worker.terminate();
-        reject(new Error(`Worker job timed out after ${job.timeoutMs}ms`));
-      }, job.timeoutMs);
-    }
-
-    this.activeJobs.set(job.id, {
-      worker,
-      timeout,
-      get cancellationTimeout() {
-        return cancellationTimeout;
-      },
-      set cancellationTimeout(value: NodeJS.Timeout | null) {
-        cancellationTimeout = value;
+        cancellationTimeout = setTimeout(() => {
+          void this.retireWorker(worker, error);
+        }, this.cancellationGraceMs);
       },
       reject,
       resolve: resolve as (result: WorkerJobResultMap[WorkerJobName]) => void,
@@ -403,7 +416,14 @@ export class WorkerPool {
       subscribers: job.subscribers,
       name: job.name,
       payload: job.payload,
-    });
+    };
+    this.activeJobs.set(job.id, active);
+
+    if (job.timeoutMs && job.timeoutMs > 0) {
+      timeout = setTimeout(() => {
+        active.cancel(new Error(`Worker job timed out after ${job.timeoutMs}ms`));
+      }, job.timeoutMs);
+    }
     // oxlint-disable eslint-plugin-unicorn(require-post-message-target-origin)
     worker.postMessage({
       id: job.id,
@@ -413,47 +433,25 @@ export class WorkerPool {
     // oxlint-enable eslint-plugin-unicorn(require-post-message-target-origin)
   }
 
-  private resolveJob(id: string, result: WorkerJobResultMap[WorkerJobName]) {
-    const active = this.activeJobs.get(id);
-    if (!active) return;
-
-    if (active.timeout) {
-      clearTimeout(active.timeout);
-    }
-    if (active.cancellationTimeout) {
-      clearTimeout(active.cancellationTimeout);
-    }
-    this.activeJobs.delete(id);
-    active.resolve(result);
-  }
-
-  private rejectJob(id: string, error: Error) {
-    const active = this.activeJobs.get(id);
-    if (!active) return;
-
-    if (active.timeout) {
-      clearTimeout(active.timeout);
-    }
-    if (active.cancellationTimeout) {
-      clearTimeout(active.cancellationTimeout);
-    }
-    this.activeJobs.delete(id);
-    active.reject(error);
-  }
-
-  private rejectJobsForWorker(worker: Worker, error: Error) {
-    for (const [id, active] of Array.from(this.activeJobs.entries())) {
-      if (active.worker === worker) {
-        if (active.timeout) {
-          clearTimeout(active.timeout);
-        }
-        if (active.cancellationTimeout) {
-          clearTimeout(active.cancellationTimeout);
-        }
-        this.activeJobs.delete(id);
-        active.reject(error);
+  private retireWorker(worker: Worker, error: Error, exited = false): Promise<void> {
+    const retirement = this.retiringWorkers.get(worker);
+    if (retirement) return retirement;
+    this.workers.delete(worker);
+    const finished = Promise.resolve().then(async () => {
+      if (!exited) await worker.terminate().catch(() => undefined);
+      // The worker may have exited before its own cancellation handler could
+      // reap SVN. Wait for the pool's fallback before releasing the job slot.
+      const pids = this.workerProcesses.get(worker) ?? [];
+      await Promise.allSettled(Array.from(pids, forceTerminateProcessTree));
+      this.workerProcesses.delete(worker);
+      this.retiringWorkers.delete(worker);
+      for (const active of this.activeJobs.values()) {
+        if (active.worker === worker) active.reject(active.cancellationError ?? error);
       }
-    }
+      this.startNext();
+    });
+    this.retiringWorkers.set(worker, finished);
+    return finished;
   }
 
   private rejectQueuedJob(job: QueuedJob, error: Error) {
@@ -465,32 +463,21 @@ export class WorkerPool {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    this.pendingCancellations.clear();
 
     while (this.queue.length > 0) {
       const job = this.queue.shift()!;
       this.rejectQueuedJob(job, new WorkerJobCancelledError('Worker pool is shutting down'));
     }
 
-    const terminations: Array<Promise<number>> = [];
-    for (const [id, active] of this.activeJobs) {
-      if (active.timeout) {
-        clearTimeout(active.timeout);
-      }
-      if (active.cancellationTimeout) {
-        clearTimeout(active.cancellationTimeout);
-      }
-      active.reject(new WorkerJobCancelledError('Worker pool is shutting down'));
-      // oxlint-disable-next-line eslint-plugin-unicorn(require-post-message-target-origin)
-      active.worker.postMessage({ type: 'cancel', id });
-    }
-
-    this.activeJobs.clear();
-    for (const worker of this.workers) {
-      worker.removeAllListeners();
-      terminations.push(worker.terminate());
-    }
-    this.workers.clear();
-    await Promise.allSettled(terminations);
+    const error = new WorkerJobCancelledError('Worker pool is shutting down');
+    const activeJobs = Array.from(this.activeJobs.values());
+    for (const active of activeJobs) active.cancel(error);
+    await Promise.all(activeJobs.map((active) => active.finished));
+    await Promise.all([
+      ...Array.from(this.workers, (worker) => this.retireWorker(worker, error)),
+      ...this.retiringWorkers.values(),
+    ]);
   }
 }
 

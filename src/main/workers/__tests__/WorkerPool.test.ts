@@ -4,6 +4,7 @@ import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkerJobCancelledError, WorkerPool, WorkerQueueFullError } from '../WorkerPool';
+import { forceTerminateProcessTree } from '../../utils/process-tree';
 
 let tempDir: string;
 let workerScript: string;
@@ -104,6 +105,21 @@ describe('WorkerPool', () => {
     expect(pool.cancel('second')).toBe(true);
     await expect(second).rejects.toBeInstanceOf(WorkerJobCancelledError);
     await expect(first).resolves.toMatchObject({ allEntries: expect.any(Array) });
+  });
+
+  it('cancels a request that has not submitted its job yet', async () => {
+    const pool = new WorkerPool({ maxWorkers: 1, workerScript });
+
+    pool.cancelRequest('waiting-for-context');
+    await expect(
+      pool.run(
+        'svn:deepStatus',
+        { dirPath: '/repo', svnCommand: 'svn', context: {} },
+        { id: 'waiting-for-context' }
+      )
+    ).rejects.toBeInstanceOf(WorkerJobCancelledError);
+    expect(pool.getStateForTests()).toMatchObject({ activeCount: 0, workerCount: 0 });
+    await pool.shutdown();
   });
 
   it('deduplicates queued jobs by id and keeps the newest payload', async () => {
@@ -400,7 +416,7 @@ parentPort.on('message', (message) => {
     expect(pool.getStateForTests()).toMatchObject({ activeCount: 0, queuedCount: 0 });
   });
 
-  it('uses a fresh worker after a timed-out job', async () => {
+  it('uses the available worker after a timed-out job acknowledges cancellation', async () => {
     const pool = new WorkerPool({ maxWorkers: 1, workerScript });
 
     const timedOut = pool.run(
@@ -420,6 +436,55 @@ parentPort.on('message', (message) => {
     ).resolves.toMatchObject({
       allEntries: [expect.objectContaining({ fullPath: '/repo/b/file.txt' })],
     });
+  });
+
+  it.skipIf(process.platform !== 'win32')('reaps a stubborn worker child on Windows', async () => {
+    const stubbornWorkerScript = join(tempDir, 'stubborn-with-child.cjs');
+    await writeFile(
+      stubbornWorkerScript,
+      `
+const { parentPort } = require('node:worker_threads');
+const { spawn } = require('node:child_process');
+parentPort.on('message', (message) => {
+  if (message.type === 'cancel') return;
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    detached: process.platform !== 'win32',
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  parentPort.postMessage({ type: 'svn-process', pid: child.pid, running: true });
+  parentPort.postMessage({ type: 'progress', id: message.id,
+    progress: { channel: 'svn:operation:progress', payload: child.pid } });
+});
+`
+    );
+    const pool = new WorkerPool({
+      maxWorkers: 1,
+      workerScript: stubbornWorkerScript,
+      cancellationGraceMs: 40,
+    });
+    let pid: number | undefined;
+    try {
+      const result = pool.run(
+        'svn:deepStatus',
+        { dirPath: '/repo', svnCommand: 'svn', context: {} },
+        {
+          id: 'stubborn-with-child',
+          onProgress: (progress) => {
+            pid = progress.payload as number;
+          },
+        }
+      );
+      const assertion = expect(result).rejects.toBeInstanceOf(WorkerJobCancelledError);
+      await vi.waitFor(() => expect(pid).toBeTypeOf('number'));
+      expect(pool.cancel('stubborn-with-child')).toBe(true);
+      await assertion;
+      await vi.waitFor(() => expect(() => process.kill(pid!, 0)).toThrow());
+      pid = undefined;
+    } finally {
+      await pool.shutdown();
+      if (pid !== undefined) await forceTerminateProcessTree(pid);
+    }
   });
 
   it('rejects jobs when a worker crashes', async () => {

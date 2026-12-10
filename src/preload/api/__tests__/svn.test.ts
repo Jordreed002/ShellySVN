@@ -45,9 +45,34 @@ describe('SVN preload IPC contract', () => {
       () => api.nativeAuth.remove(['svn.simple']),
       ['svn:nativeAuth:remove', ['svn.simple']],
     ],
+    [
+      'verify credentials',
+      () => api.verifyCredentials('https://repo', 'alice', 'secret'),
+      ['svn:verifyCredentials', 'https://repo', 'alice', 'secret'],
+    ],
+    [
+      'repair working copy',
+      () =>
+        api.repairWorkingCopy({
+          workingCopyPath: '/wc',
+          restoreFiles: [],
+          completeDirs: [],
+          excludeDirs: [],
+        }),
+      [
+        'svn:repairWorkingCopy',
+        {
+          workingCopyPath: '/wc',
+          restoreFiles: [],
+          completeDirs: [],
+          excludeDirs: [],
+        },
+      ],
+    ],
     ['cat', () => api.cat('repo/file', '4'), ['svn:cat', 'repo/file', '4', undefined]],
     ['status', () => api.status('/wc'), ['svn:status', '/wc', undefined]],
     ['remote status', () => api.statusRemote('/wc'), ['svn:statusRemote', '/wc', undefined]],
+    ['status summary', () => api.statusSummary('/wc'), ['svn:statusSummary', '/wc', undefined]],
     [
       'upgrade status',
       () => api.workingCopyUpgradeStatus('/wc'),
@@ -79,17 +104,9 @@ describe('SVN preload IPC contract', () => {
       () => api.compareBranches('https://repo/trunk', 'https://repo/branch'),
       ['svn:compareBranches', 'https://repo/trunk', 'https://repo/branch'],
     ],
-    [
-      'working-copy health',
-      () => api.workingCopyHealth('/wc'),
-      ['svn:workingCopyHealth', '/wc'],
-    ],
+    ['working-copy health', () => api.workingCopyHealth('/wc'), ['svn:workingCopyHealth', '/wc']],
     ['command timeline', () => api.commandTimeline(), ['svn:commandTimeline']],
-    [
-      'clear command timeline',
-      () => api.clearCommandTimeline(),
-      ['svn:commandTimeline:clear'],
-    ],
+    ['clear command timeline', () => api.clearCommandTimeline(), ['svn:commandTimeline:clear']],
     ['info', () => api.info('/wc'), ['svn:info', '/wc']],
     ['URL info', () => api.infoUrl('https://repo/trunk'), ['svn:infoUrl', 'https://repo/trunk']],
     [
@@ -145,6 +162,22 @@ describe('SVN preload IPC contract', () => {
     ['force lock', () => api.lockForce('/wc/a', 'mine'), ['svn:lockForce', '/wc/a', 'mine']],
     ['force unlock', () => api.unlockForce('/wc/a'), ['svn:unlockForce', '/wc/a']],
     ['lock list', () => api.lockList('/wc'), ['svn:lockList', '/wc']],
+    ['lock record', () => api.lockRecord('/wc/a'), ['svn:lockRecord', '/wc/a']],
+    [
+      'steal lock',
+      () => api.stealLock('/wc/a', 'mine', { confirmed: true, confirmedOwner: 'bob' }),
+      ['svn:stealLock', '/wc/a', 'mine', { confirmed: true, confirmedOwner: 'bob' }],
+    ],
+    [
+      'break lock',
+      () => api.breakLock('/wc/a', { confirmed: true, confirmedOwner: 'bob' }),
+      ['svn:breakLock', '/wc/a', { confirmed: true, confirmedOwner: 'bob' }],
+    ],
+    [
+      'set lock comment',
+      () => api.setLockComment('/wc/a', 'note', { confirmed: true, confirmedOwner: 'bob' }),
+      ['svn:setLockComment', '/wc/a', 'note', { confirmed: true, confirmedOwner: 'bob' }],
+    ],
     [
       'checkout',
       () => api.checkout('https://repo/trunk', '/wc', '7', 'empty', { credentials }),
@@ -158,18 +191,58 @@ describe('SVN preload IPC contract', () => {
     [
       'export',
       () => api.export('https://repo/trunk', '/out', '7'),
-      ['svn:export', 'https://repo/trunk', '/out', '7'],
+      ['svn:export', 'https://repo/trunk', '/out', '7', undefined],
+    ],
+    [
+      'export with options',
+      () =>
+        api.export('https://repo/trunk', '/out', '7', {
+          depth: 'files',
+          ignoreExternals: true,
+          nativeEol: 'LF',
+          force: true,
+        }),
+      [
+        'svn:export',
+        'https://repo/trunk',
+        '/out',
+        '7',
+        { depth: 'files', ignoreExternals: true, nativeEol: 'LF', force: true },
+      ],
     ],
     [
       'import',
       () => api.import('/src', 'https://repo/trunk', 'import'),
-      ['svn:import', '/src', 'https://repo/trunk', 'import'],
+      ['svn:import', '/src', 'https://repo/trunk', 'import', undefined],
+    ],
+    [
+      'import with options',
+      () => api.import('/src', 'https://repo/trunk', 'import', { noIgnore: true }),
+      ['svn:import', '/src', 'https://repo/trunk', 'import', { noIgnore: true }],
     ],
     ['resolve', () => api.resolve('/wc/a', 'working'), ['svn:resolve', '/wc/a', 'working']],
+    [
+      'recursive resolve',
+      () => api.resolve('/wc/folder', 'theirs-full', 'infinity'),
+      ['svn:resolve', '/wc/folder', 'theirs-full', 'infinity'],
+    ],
     [
       'switch',
       () => api.switch('/wc', 'https://repo/branch', '8'),
       ['svn:switch', '/wc', 'https://repo/branch', '8'],
+    ],
+    [
+      'validate switch or relocate',
+      () =>
+        api.validateSwitchOrRelocate({
+          workingCopyPath: '/wc',
+          targetUrl: 'https://repo/branch',
+          kind: 'switch',
+        }),
+      [
+        'svn:validateSwitchOrRelocate',
+        { workingCopyPath: '/wc', targetUrl: 'https://repo/branch', kind: 'switch' },
+      ],
     ],
     [
       'remote copy',
@@ -224,6 +297,36 @@ describe('SVN preload IPC contract', () => {
     ['shelf apply', () => api.shelve.apply('work', '/wc'), ['svn:shelve:apply', 'work', '/wc']],
     ['shelf delete', () => api.shelve.delete('work', '/wc'), ['svn:shelve:delete', 'work', '/wc']],
     [
+      'shelf rename',
+      () => api.shelve.rename('work', '/wc', 'renamed'),
+      ['svn:shelve:rename', 'work', '/wc', 'renamed'],
+    ],
+    [
+      'shelf diff',
+      () => api.shelve.diff('work', '/wc', 'HEAD'),
+      ['svn:shelve:diff', 'work', '/wc', 'HEAD'],
+    ],
+    [
+      'shelf diff default against',
+      () => api.shelve.diff('work', '/wc'),
+      ['svn:shelve:diff', 'work', '/wc', 'working-copy'],
+    ],
+    [
+      'shelf export',
+      () => api.shelve.export('work', '/wc', '/out/bundle'),
+      ['svn:shelve:export', 'work', '/wc', '/out/bundle'],
+    ],
+    [
+      'shelf import',
+      () => api.shelve.import('/out/bundle', '/wc'),
+      ['svn:shelve:import', '/out/bundle', '/wc'],
+    ],
+    [
+      'create sample repository',
+      () => api.createSampleRepository(),
+      ['svn:createSampleRepository'],
+    ],
+    [
       'property list',
       () => api.proplist('/wc', propertyOptions),
       ['svn:proplist', '/wc', propertyOptions],
@@ -264,11 +367,37 @@ describe('SVN preload IPC contract', () => {
       () => api.revpropdel('url', 'name', '7'),
       ['svn:revpropdel', 'url', 'name', '7'],
     ],
+    [
+      'get revprop by URL',
+      () => api.getRevprop('https://repo', '7', 'svn:log'),
+      ['svn:getRevprop', 'https://repo', '7', 'svn:log'],
+    ],
+    [
+      'edit revprop by URL',
+      () =>
+        api.editRevprop('https://repo', '7', 'svn:log', 'new text', {
+          confirmed: true,
+          acknowledgedServerLogging: true,
+        }),
+      [
+        'svn:editRevprop',
+        'https://repo',
+        '7',
+        'svn:log',
+        'new text',
+        { confirmed: true, acknowledgedServerLogging: true },
+      ],
+    ],
     ['blame', () => api.blame('/wc/a', 2, 7), ['svn:blame', '/wc/a', 2, 7, undefined]],
     [
       'list',
       () => api.list('https://repo', '7', 'files', credentials),
       ['svn:list', 'https://repo', '7', 'files', credentials],
+    ],
+    [
+      'bounded affected-path count',
+      () => api.countAffectedPaths('https://repo', '7'),
+      ['svn:countAffectedPaths', 'https://repo', '7', undefined],
     ],
     [
       'patch create',
@@ -303,9 +432,44 @@ describe('SVN preload IPC contract', () => {
     ],
     ['diagnostics', () => api.diagnostics('/wc'), ['svn:diagnostics', '/wc']],
     [
+      'repository layout',
+      () => api.getRepositoryLayout('https://repo', credentials),
+      ['svn:getRepositoryLayout', 'https://repo', credentials],
+    ],
+    [
+      'analyze pristine',
+      () => api.analyzePristine('/wc', { computeWorkingCopySize: true }),
+      ['svn:analyzePristine', '/wc', { computeWorkingCopySize: true }],
+    ],
+    [
+      'scan secrets',
+      () => api.scanSecrets(['/wc/a', '/wc/b'], { maxFindingsPerFile: 10 }),
+      ['svn:scanSecrets', ['/wc/a', '/wc/b'], { maxFindingsPerFile: 10 }],
+    ],
+    ['detect wc relinks', () => api.detectWcRelinks(), ['svn:detectWcRelinks']],
+    [
+      'apply wc relink',
+      () =>
+        api.applyWcRelink({
+          oldPath: '/old/wc',
+          newPath: '/new/wc',
+          matchedOn: 'uuid',
+          confidence: 'high',
+        }),
+      [
+        'svn:applyWcRelink',
+        { oldPath: '/old/wc', newPath: '/new/wc', matchedOn: 'uuid', confidence: 'high' },
+      ],
+    ],
+    [
       'trust certificate',
       () => api.trustServerCertificate('https://repo', 'unknown CA'),
       ['svn:trustServerCertificate', 'https://repo', 'unknown CA'],
+    ],
+    [
+      'reject certificate',
+      () => api.rejectServerCertificate('https://repo', 'unknown CA'),
+      ['svn:rejectServerCertificate', 'https://repo', 'unknown CA'],
     ],
   ] as const)('passes exact IPC arguments for %s', async (_name, call, expected) => {
     await call();
@@ -335,13 +499,13 @@ describe('SVN preload IPC contract', () => {
       'export',
       () => api.exportWithProgress('https://repo', '/out', vi.fn(), '7'),
       'svn:exportWithProgress',
-      ['https://repo', '/out', '7'],
+      ['https://repo', '/out', '7', undefined],
     ],
     [
       'import',
       () => api.importWithProgress('/src', 'https://repo', 'message', vi.fn()),
       'svn:importWithProgress',
-      ['/src', 'https://repo', 'message'],
+      ['/src', 'https://repo', 'message', undefined],
     ],
     [
       'merge',
@@ -386,5 +550,48 @@ describe('SVN preload IPC contract', () => {
     expect(invoke).toHaveBeenCalledWith('svn:cancelWorkerJob', workerJobId);
     finishRead?.();
     await read;
+  });
+
+  it('uses the bridged abort subscription without a native AbortSignal', async () => {
+    let abort: (() => void) | undefined;
+    let complete: ((value: unknown) => void) | undefined;
+    const unsubscribe = vi.fn();
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'svn:cat')
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      return Promise.resolve({ success: true });
+    });
+
+    const read = api.cat('/wc/a', undefined, {
+      subscribeAbort: (callback) => {
+        abort = callback;
+        return unsubscribe;
+      },
+    });
+    const workerJobId = invoke.mock.calls[0][3];
+    abort?.();
+    expect(invoke).toHaveBeenCalledWith('svn:cancelWorkerJob', workerJobId);
+    complete?.({ path: '/wc/a', content: '', isBinary: false });
+    await read;
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('keeps bridged log cancellation functions out of IPC payloads', async () => {
+    await api.log('/wc', 100, undefined, undefined, false, {
+      stopOnCopy: true,
+      subscribeAbort: () => () => undefined,
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      'svn:log',
+      '/wc',
+      100,
+      undefined,
+      undefined,
+      false,
+      expect.any(String),
+      { stopOnCopy: true }
+    );
   });
 });

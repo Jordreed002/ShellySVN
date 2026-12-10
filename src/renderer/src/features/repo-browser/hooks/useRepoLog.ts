@@ -17,6 +17,7 @@ import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 import type { LogEntry, PegRevision } from '../types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import {
   describeError,
   isRepoBrowserAuthError,
@@ -186,7 +187,7 @@ export function useRepoLog(
         pageParam ?? undefined,
         pageParam === null ? undefined : 1,
         useMergeHistory,
-        { signal, stopOnCopy }
+        { ...svnReadCancellation(signal), stopOnCopy }
       ),
     getNextPageParam: (lastPage) => {
       const entries = lastPage?.entries ?? [];

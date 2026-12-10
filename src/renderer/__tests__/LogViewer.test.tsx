@@ -1,10 +1,25 @@
-import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React, { type ReactNode } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SvnLogEntry, SvnLogResult } from '@shared/types';
 
 import { LogViewer } from '../src/components/ui/LogViewer';
+
+/**
+ * LogViewer's saved-view surface (useLogViewState) reads the query cache for
+ * optimistic deletes, so it — like the app itself — runs under a provider.
+ */
+function renderViewer() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  return render(<LogViewer isOpen={true} path="C:/repo" onClose={vi.fn()} />, { wrapper });
+}
 
 const logCacheMocks = vi.hoisted(() => ({
   refreshLog: vi.fn(),
@@ -89,19 +104,24 @@ describe('LogViewer', () => {
       )
     );
 
-    render(<LogViewer isOpen={true} path="C:/repo" onClose={vi.fn()} />);
+    await act(async () => {
+      renderViewer();
+    });
 
-    await screen.findByText('r130');
+    expect(screen.getByText('r130')).toBeInTheDocument();
     expect(screen.getByText('r106')).toBeInTheDocument();
     expect(screen.queryByText('r105')).not.toBeInTheDocument();
-    expect(screen.getByText(/Showing 1-25 of 30 matching revisions/)).toBeInTheDocument();
+    // The footer spells ranges with an en dash (Showing 1–25 …).
+    expect(screen.getByText(/Showing 1[–-]25 of 30 matching revisions/)).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    });
 
-    expect(screen.getByText('r105')).toBeInTheDocument();
+    expect(await screen.findByText('r105')).toBeInTheDocument();
     expect(screen.queryByText('r106')).not.toBeInTheDocument();
-    expect(screen.getByText(/Showing 26-30 of 30 matching revisions/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing 26[–-]30 of 30 matching revisions/)).toBeInTheDocument();
   });
 
   it('filters by changed paths and message search before paginating', async () => {
@@ -113,9 +133,11 @@ describe('LogViewer', () => {
       ])
     );
 
-    render(<LogViewer isOpen={true} path="C:/repo" onClose={vi.fn()} />);
+    renderViewer();
 
     await screen.findByText('r203');
+    // Field-scoped filters live behind the Filters popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
     fireEvent.change(screen.getByLabelText('Path'), {
       target: { value: '/trunk/src' },
     });
@@ -123,13 +145,14 @@ describe('LogViewer', () => {
       target: { value: 'shell' },
     });
 
+    // Filters are debounced, so wait on the post-filter footer rather than on
+    // an entry that is also present before filtering.
     await waitFor(() => {
-      expect(screen.getByText('r201')).toBeInTheDocument();
+      expect(screen.getByText(/Showing 1[–-]1 of 1 matching revisions/)).toBeInTheDocument();
     });
 
     expect(screen.queryByText('r203')).not.toBeInTheDocument();
     expect(screen.queryByText('r202')).not.toBeInTheDocument();
-    expect(screen.getByText(/Showing 1-1 of 1 matching revisions/)).toBeInTheDocument();
 
     expect(screen.getByText(/Refactor shell integration/)).toBeInTheDocument();
   });
@@ -137,22 +160,23 @@ describe('LogViewer', () => {
   it('reloads log data with merge tracking enabled', async () => {
     logCacheMocks.refreshLog.mockResolvedValue(makeLog([makeEntry(300, '/trunk/src/app.ts')]));
 
-    render(<LogViewer isOpen={true} path="C:/repo" onClose={vi.fn()} />);
+    renderViewer();
 
     await screen.findByText('r300');
     expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, false, {
       stopOnCopy: false,
-      strictNodeHistory: false,
       includeAllRevisionProperties: false,
       revisionProperties: [],
     });
 
-    fireEvent.click(screen.getByLabelText('Merged revisions'));
+    // Query flags live behind the Options popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+    // The check row's label carries the flag hint ("svn log -g") too.
+    fireEvent.click(screen.getByLabelText(/Merged revisions/));
 
     await waitFor(() => {
       expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, true, {
         stopOnCopy: false,
-        strictNodeHistory: false,
         includeAllRevisionProperties: false,
         revisionProperties: [],
       });
@@ -169,9 +193,11 @@ describe('LogViewer', () => {
       ])
     );
 
-    render(<LogViewer isOpen={true} path="C:/repo" onClose={vi.fn()} />);
+    renderViewer();
 
     await screen.findByText('r401');
+    // Revision properties live behind the Options popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     fireEvent.change(screen.getByLabelText('Revision properties'), {
       target: { value: 'review:status, build:id' },
     });
@@ -179,7 +205,6 @@ describe('LogViewer', () => {
     await waitFor(() => {
       expect(logCacheMocks.useCachedLog).toHaveBeenLastCalledWith('C:/repo', 50, false, {
         stopOnCopy: false,
-        strictNodeHistory: false,
         includeAllRevisionProperties: false,
         revisionProperties: ['review:status', 'build:id'],
       });

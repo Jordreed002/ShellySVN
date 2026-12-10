@@ -1,20 +1,26 @@
 import { ipcMain, type WebContents } from 'electron';
 import fs from 'node:fs/promises';
 import chokidar from 'chokidar';
-import { join, normalize, dirname } from 'path';
+import { join, normalize, dirname, relative, resolve, isAbsolute } from 'path';
 import { spawn } from 'child_process';
 import os from 'node:os';
 import type {
   DeepStatusProgress,
   DirectoryMetadataResult,
   FileInfo,
+  FsStatusResult,
   SvnStatusChar,
 } from '@shared/types';
 import { MAX_FILE_PREVIEW_SIZE_BYTES, MAX_FILE_WRITE_SIZE_BYTES } from '@shared/constants';
-import { validatePath, InputValidationError } from '../utils/validation';
-import { assertPathApprovedForIpc, isPathApprovedForIpc } from '../utils/approved-paths';
-import { resolveSvnExecution, runSvnText } from '../services/svn-executor';
-import { getWorkerFsStatus } from '../services/svn-status-worker';
+import { validatePathAsync, InputValidationError } from '../utils/validation';
+import { assertPathApprovedForIpcAsync, isPathApprovedForIpcAsync } from '../utils/approved-paths';
+import {
+  assertRealpathSatisfiesAsync,
+  assertSanitizedPath,
+  realpathOfLongestExistingPrefixAsync,
+} from '../utils/path-guard';
+import { runSvnText } from '../services/svn-executor';
+import { getWorkerDeepStatus, getWorkerFsStatus } from '../services/svn-status-worker';
 import {
   classifyWorkingCopyUpgradeError,
   getInfo,
@@ -23,6 +29,7 @@ import {
 import { getStatusService } from '../services/status-service';
 import { getSharedWorkerPool } from '../workers/WorkerPool';
 import { sendToRenderer } from '../utils/safe-renderer-send';
+import { isNotAWorkingCopyError } from '../utils/svn-errors';
 
 const { readdir, stat, copyFile: fsCopyFile, writeFile: fsWriteFile, mkdir, readFile } = fs;
 
@@ -59,20 +66,6 @@ const STATUS_PRIORITY: Record<SvnStatusChar, number> = {
 
 function getWorstStatus(a: SvnStatusChar, b: SvnStatusChar): SvnStatusChar {
   return STATUS_PRIORITY[a] >= STATUS_PRIORITY[b] ? a : b;
-}
-
-/**
- * Get SVN status with configurable depth
- */
-async function getSvnStatus(
-  dirPath: string,
-  depth: 'empty' | 'files' | 'immediates' | 'infinity' = 'immediates'
-): Promise<{ directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }> {
-  try {
-    return getWorkerFsStatus(dirPath, depth);
-  } catch {
-    return { directStatus: {}, allEntries: [] };
-  }
 }
 
 /**
@@ -201,20 +194,23 @@ export function applySvnStatusToFiles(
 export const MAX_BACKGROUND_STATUS_SCAN_CONCURRENCY = 2;
 export const FOLDER_SIZE_WORKER_TIMEOUT_MS = 30_000;
 
+const DIRECTORY_METADATA_TIMEOUT_MS = 15_000;
 const EMPTY_STATUS_RESULT = { directStatus: {}, allEntries: [] };
 
-// Track active background scans
-const activeScans = new Map<string, AbortController>();
-const activeScanProgress = new Map<string, (progress: DeepStatusProgress) => void>();
+const sharedDeepScans = new Map<string, QueuedDeepScan>();
 let activeScanCount = 0;
 
 interface QueuedDeepScan {
   dirPath: string;
   jobId: string;
+  generation: number;
   controller: AbortController;
   startedAt: number;
-  onProgress?: (progress: DeepStatusProgress) => void;
-  resolve: (result: { directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }) => void;
+  listeners: Set<(progress: DeepStatusProgress) => void>;
+  lastProgress?: DeepStatusProgress;
+  result: Promise<FsStatusResult>;
+  resolve: (result: FsStatusResult) => void;
+  reject: (error: unknown) => void;
 }
 
 async function getDirectoryMetadata(
@@ -227,36 +223,35 @@ async function getDirectoryMetadata(
     return {
       parentPath,
       isVersioned: false,
-      statusData: EMPTY_STATUS_RESULT,
       svnInfo: null,
       workingCopyUpgradeStatus: null,
       workingCopyContext: null,
     };
   }
 
+  const signal = AbortSignal.timeout(DIRECTORY_METADATA_TIMEOUT_MS);
   let svnInfo: DirectoryMetadataResult['svnInfo'] = null;
-  let isVersionedResult = false;
-  let workingCopyUpgradeStatus: DirectoryMetadataResult['workingCopyUpgradeStatus'] = null;
+  let workingCopyUpgradeStatus: NonNullable<DirectoryMetadataResult['workingCopyUpgradeStatus']>;
 
   try {
-    svnInfo = await getInfo(dirPath);
-    isVersionedResult = true;
+    svnInfo = await getInfo(dirPath, signal);
     workingCopyUpgradeStatus = { path: dirPath, required: false };
   } catch (error) {
     // `getWorkingCopyUpgradeStatus` would run the same `svn info` again; the
     // error we already have answers the question, so classify it in-process.
+    signal.throwIfAborted();
     workingCopyUpgradeStatus = classifyWorkingCopyUpgradeError(dirPath, error);
+    if (workingCopyUpgradeStatus.error) throw error;
   }
 
-  const [statusData, workingCopyContext] = await Promise.all([
-    isVersionedResult ? getSvnStatus(dirPath, 'immediates') : Promise.resolve(EMPTY_STATUS_RESULT),
-    !svnInfo || !hasFiles ? getWorkingCopyContext(dirPath) : Promise.resolve(null),
-  ]);
+  const workingCopyContext =
+    !workingCopyUpgradeStatus.required && (!svnInfo || !hasFiles)
+      ? await getWorkingCopyContext(dirPath, signal)
+      : null;
 
   return {
     parentPath,
-    isVersioned: isVersionedResult,
-    statusData,
+    isVersioned: svnInfo !== null,
     svnInfo,
     workingCopyUpgradeStatus,
     workingCopyContext,
@@ -266,30 +261,139 @@ async function getDirectoryMetadata(
 const queuedScans: QueuedDeepScan[] = [];
 
 // Track active file watchers
+interface PendingWatchEvent {
+  eventType: string;
+  changedPath: string;
+}
+
 interface OwnedWatcher {
   watcher: chokidar.FSWatcher;
   owner: WebContents;
   path: string;
+  /** Latest event of a burst, flushed once per debounce window (bounded: one slot per watcher). */
+  pending?: PendingWatchEvent;
+  trailingTimer?: NodeJS.Timeout;
+  maxWaitTimer?: NodeJS.Timeout;
 }
 
 const activeWatchers = new Map<string, OwnedWatcher>();
 
+/**
+ * Save-storms (builds, checkouts, editor autosave bursts) fire one chokidar
+ * event per file. Coalesce them into a single trailing refresh notification
+ * per watcher, with a max-wait cap so long storms still notify periodically.
+ */
+export const FILE_WATCH_EVENT_DEBOUNCE_MS = 300;
+export const FILE_WATCH_EVENT_MAX_WAIT_MS = 2_000;
+
 function watcherKey(owner: WebContents, path: string): string {
   return `${owner.id}:${path}`;
+}
+
+function clearWatchTimers(subscription: OwnedWatcher): void {
+  if (subscription.trailingTimer) {
+    clearTimeout(subscription.trailingTimer);
+    subscription.trailingTimer = undefined;
+  }
+  if (subscription.maxWaitTimer) {
+    clearTimeout(subscription.maxWaitTimer);
+    subscription.maxWaitTimer = undefined;
+  }
+}
+
+async function disposeOwnedWatcher(subscription: OwnedWatcher): Promise<void> {
+  clearWatchTimers(subscription);
+  subscription.pending = undefined;
+  await subscription.watcher.close();
+}
+
+function flushWatchEvents(subscription: OwnedWatcher, displayPath: string): void {
+  clearWatchTimers(subscription);
+  const pending = subscription.pending;
+  subscription.pending = undefined;
+  if (!pending) return;
+
+  getStatusService().invalidatePath(subscription.path);
+  if (
+    !sendToRenderer(subscription.owner, 'fs:watch:change', {
+      path: displayPath,
+      eventType: pending.eventType,
+      changedPath: pending.changedPath,
+    })
+  ) {
+    void closeWatchersOwnedBy(subscription.owner);
+  }
+}
+
+function queueWatchEvent(
+  subscription: OwnedWatcher,
+  eventType: string,
+  changedPath: string,
+  displayPath: string
+): void {
+  const hadPending = Boolean(subscription.pending);
+  subscription.pending = { eventType, changedPath };
+
+  // Trailing-edge debounce: each event pushes the flush point out; the
+  // max-wait timer (armed at burst start) bounds the total delay.
+  if (subscription.trailingTimer) clearTimeout(subscription.trailingTimer);
+  subscription.trailingTimer = setTimeout(
+    () => flushWatchEvents(subscription, displayPath),
+    FILE_WATCH_EVENT_DEBOUNCE_MS
+  );
+  subscription.trailingTimer.unref?.();
+  if (!hadPending) {
+    subscription.maxWaitTimer = setTimeout(
+      () => flushWatchEvents(subscription, displayPath),
+      FILE_WATCH_EVENT_MAX_WAIT_MS
+    );
+    subscription.maxWaitTimer.unref?.();
+  }
 }
 
 async function closeWatchersOwnedBy(owner: WebContents): Promise<void> {
   const matches = Array.from(activeWatchers.entries()).filter(
     ([, subscription]) => subscription.owner === owner
   );
-  await Promise.allSettled(matches.map(([, subscription]) => subscription.watcher.close()));
+  await Promise.allSettled(matches.map(([, subscription]) => disposeOwnedWatcher(subscription)));
   for (const [key] of matches) activeWatchers.delete(key);
 }
 
 export async function closeAllFileWatchers(): Promise<void> {
   const subscriptions = Array.from(activeWatchers.values());
   activeWatchers.clear();
-  await Promise.allSettled(subscriptions.map(({ watcher }) => watcher.close()));
+  await Promise.allSettled(subscriptions.map((subscription) => disposeOwnedWatcher(subscription)));
+}
+
+function isPathEqualOrInside(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * Close every watcher whose watched path is `rootPath` or lives underneath it.
+ * Intended for working-copy removal/relocation: watchers pointing into a
+ * removed or moved working copy must not keep running against stale paths.
+ * Matching is done on both the lexical and the canonical form of `rootPath`
+ * so callers may pass either the renderer-visible or the real path.
+ */
+export async function closeFileWatchersForPath(rootPath: string): Promise<void> {
+  const lexicalRoot = resolve(rootPath);
+  const canonicalRoot = await realpathOfLongestExistingPrefixAsync(lexicalRoot);
+  const matches = Array.from(activeWatchers.values()).filter(
+    ({ path: watchedPath }) =>
+      isPathEqualOrInside(lexicalRoot, watchedPath) ||
+      isPathEqualOrInside(canonicalRoot, watchedPath)
+  );
+  await Promise.allSettled(matches.map((subscription) => disposeOwnedWatcher(subscription)));
+  for (const subscription of matches) {
+    activeWatchers.delete(watcherKey(subscription.owner, subscription.path));
+  }
+}
+
+/** Test-only introspection of active watcher paths. */
+export function getActiveFileWatcherPathsForTests(): string[] {
+  return Array.from(activeWatchers.values()).map(({ path }) => path);
 }
 
 function createDeepStatusProgress(
@@ -313,7 +417,9 @@ function emitDeepStatusProgress(
   phase: DeepStatusProgress['phase'],
   overrides: Partial<Pick<DeepStatusProgress, 'filesFound' | 'error'>> = {}
 ) {
-  queued.onProgress?.(createDeepStatusProgress(queued, phase, overrides));
+  const progress = createDeepStatusProgress(queued, phase, overrides);
+  queued.lastProgress = progress;
+  for (const listener of queued.listeners) listener(progress);
 }
 
 function createDeepStatusProgressSender(
@@ -328,33 +434,15 @@ function createDeepStatusProgressSender(
 }
 
 function cancelDeepScan(dirPath: string) {
-  const controller = activeScans.get(dirPath);
-  if (controller) {
-    controller.abort();
-    const pool = getSharedWorkerPool();
-    pool.cancel(`deep-status:${dirPath}`);
-    const onProgress = activeScanProgress.get(dirPath);
-    onProgress?.({
-      path: dirPath,
-      jobId: `deep-status:${dirPath}`,
-      phase: 'cancelled',
-      activeScans: activeScanCount,
-      queuedScans: queuedScans.length,
-      elapsedMs: 0,
-    });
-    activeScans.delete(dirPath);
-    activeScanProgress.delete(dirPath);
-  }
-
-  for (let index = queuedScans.length - 1; index >= 0; index--) {
-    const queued = queuedScans[index];
-    if (queued.dirPath === dirPath) {
-      const pool = getSharedWorkerPool();
-      pool.cancel(queued.jobId);
-      queuedScans.splice(index, 1);
-      emitDeepStatusProgress(queued, 'cancelled');
-      queued.resolve(EMPTY_STATUS_RESULT);
-    }
+  const scan = sharedDeepScans.get(dirPath);
+  if (!scan) return;
+  sharedDeepScans.delete(dirPath);
+  scan.controller.abort();
+  const index = queuedScans.indexOf(scan);
+  if (index !== -1) {
+    queuedScans.splice(index, 1);
+    emitDeepStatusProgress(scan, 'cancelled');
+    scan.resolve(EMPTY_STATUS_RESULT);
   }
 }
 
@@ -368,9 +456,6 @@ function startQueuedScans() {
     }
 
     activeScanCount++;
-    if (queued.onProgress) {
-      activeScanProgress.set(queued.dirPath, queued.onProgress);
-    }
     void runDeepScan(queued);
   }
 }
@@ -383,48 +468,28 @@ async function runDeepScan(queued: QueuedDeepScan) {
   progressInterval.unref?.();
 
   try {
-    const { svnCommand, context } = await resolveSvnExecution();
+    const result = await getWorkerDeepStatus(queued.dirPath, queued.controller.signal);
 
     if (queued.controller.signal.aborted) {
       emitDeepStatusProgress(queued, 'cancelled');
       queued.resolve(EMPTY_STATUS_RESULT);
       return;
     }
-
-    const pool = getSharedWorkerPool();
-    const result = await pool.run(
-      'svn:deepStatus',
-      {
-        dirPath: queued.dirPath,
-        svnCommand,
-        context,
-      },
-      {
-        id: queued.jobId,
-        priority: 'background',
-      }
-    );
-
     emitDeepStatusProgress(queued, 'complete', { filesFound: result.allEntries.length });
     queued.resolve(result);
   } catch (error) {
     if (queued.controller.signal.aborted) {
       emitDeepStatusProgress(queued, 'cancelled');
+      queued.resolve(EMPTY_STATUS_RESULT);
     } else {
       emitDeepStatusProgress(queued, 'error', {
         error: error instanceof Error ? error.message : String(error || ''),
       });
+      queued.reject(error);
     }
-    queued.resolve(EMPTY_STATUS_RESULT);
   } finally {
     clearInterval(progressInterval);
     activeScanCount = Math.max(0, activeScanCount - 1);
-    if (activeScans.get(queued.dirPath) === queued.controller) {
-      activeScans.delete(queued.dirPath);
-    }
-    if (queued.onProgress && activeScanProgress.get(queued.dirPath) === queued.onProgress) {
-      activeScanProgress.delete(queued.dirPath);
-    }
     startQueuedScans();
   }
 }
@@ -435,33 +500,45 @@ async function runDeepScan(queued: QueuedDeepScan) {
 export async function startDeepScan(
   dirPath: string,
   onProgress?: (progress: DeepStatusProgress) => void
-): Promise<{
-  directStatus: SvnStatusMap;
-  allEntries: SvnStatusEntry[];
-}> {
+): Promise<FsStatusResult> {
+  const tracked = getStatusService().trackScan(dirPath);
+  const existing = sharedDeepScans.get(dirPath);
+  if (existing?.generation === tracked.generation) {
+    tracked.release();
+    if (onProgress) {
+      existing.listeners.add(onProgress);
+      if (existing.lastProgress) onProgress(existing.lastProgress);
+    }
+    return existing.result;
+  }
+
   cancelDeepScan(dirPath);
 
   const controller = new AbortController();
   const jobId = `deep-status:${dirPath}`;
-  activeScans.set(dirPath, controller);
   const startedAt = Date.now();
 
-  const result = new Promise<{ directStatus: SvnStatusMap; allEntries: SvnStatusEntry[] }>(
-    (resolve) => {
-      const queued: QueuedDeepScan = {
-        dirPath,
-        jobId,
-        controller,
-        startedAt,
-        onProgress,
-        resolve,
-      };
-      queuedScans.push(queued);
-      emitDeepStatusProgress(queued, 'queued');
-      startQueuedScans();
-    }
-  );
-
+  const listeners = new Set(onProgress ? [onProgress] : []);
+  const { promise, resolve, reject } = Promise.withResolvers<FsStatusResult>();
+  const result = promise.finally(() => {
+    if (sharedDeepScans.get(dirPath)?.result === result) sharedDeepScans.delete(dirPath);
+    tracked.release();
+  });
+  const queued: QueuedDeepScan = {
+    dirPath,
+    jobId,
+    generation: tracked.generation,
+    controller,
+    startedAt,
+    listeners,
+    result,
+    resolve,
+    reject,
+  };
+  sharedDeepScans.set(dirPath, queued);
+  queuedScans.push(queued);
+  emitDeepStatusProgress(queued, 'queued');
+  startQueuedScans();
   return result;
 }
 
@@ -469,7 +546,7 @@ export function getBackgroundStatusScanStateForTests() {
   return {
     activeScanCount,
     queuedScanCount: queuedScans.length,
-    activePaths: Array.from(activeScans.keys()),
+    activePaths: Array.from(sharedDeepScans.keys()),
   };
 }
 
@@ -482,7 +559,9 @@ async function listDrives(): Promise<FileInfo[]> {
   if (os.platform() === 'win32') {
     // Windows: Use wmic to get drive letters
     return new Promise((resolve) => {
-      const proc = spawn('wmic', ['logicaldisk', 'get', 'caption,volumename']);
+      const proc = spawn('wmic', ['logicaldisk', 'get', 'caption,volumename'], {
+        windowsHide: true,
+      });
       let stdout = '';
 
       proc.stdout.on('data', (data) => {
@@ -576,8 +655,8 @@ export function getParentPath(path: string): string | null {
  * Calculate sizes for multiple folders
  */
 async function calculateFolderSizes(folderPaths: string[]): Promise<Record<string, number>> {
-  const approvedPaths = folderPaths.map((folderPath) =>
-    assertPathApprovedForIpc(folderPath, 'Folder size calculation')
+  const approvedPaths = await Promise.all(
+    folderPaths.map((folderPath) => assertApprovedFsPath(folderPath, 'Folder size calculation'))
   );
 
   return getSharedWorkerPool().run(
@@ -592,18 +671,31 @@ async function calculateFolderSizes(folderPaths: string[]): Promise<Record<strin
   );
 }
 
-function assertApprovedFsPath(path: string, operation: string): string {
-  const validatedPath = validatePath(path, { allowAbsolute: true });
-  return assertPathApprovedForIpc(validatedPath, operation);
+/**
+ * SECURITY: single validation funnel for every renderer-supplied filesystem
+ * path handled in this module.
+ * 1. `assertSanitizedPath` rejects null bytes, UNC/Win32 namespace prefixes,
+ *    drive-relative paths and reserved Windows device names.
+ * 2. `validatePath` + `assertPathApprovedForIpcAsync` enforce lexical containment
+ *    inside an approved root (native-picker selection or application home).
+ * 3. `assertRealpathSatisfiesAsync` audits symlinks: the target canonicalized
+ *    through every existing ancestor must still resolve inside an approved
+ *    root, so `approved/link -> /etc` cannot escape.
+ */
+async function assertApprovedFsPath(path: string, operation: string): Promise<string> {
+  assertSanitizedPath(path, operation);
+  const validatedPath = await validatePathAsync(path, { allowAbsolute: true });
+  const approvedPath = await assertPathApprovedForIpcAsync(validatedPath, operation);
+  return assertRealpathSatisfiesAsync(approvedPath, isPathApprovedForIpcAsync, operation);
 }
 
-function getApprovedParentPath(path: string): string | null {
+async function getApprovedParentPath(path: string): Promise<string | null> {
   const parentPath = getParentPath(path);
   if (!parentPath || parentPath === 'DRIVES://') {
     return parentPath;
   }
 
-  return isPathApprovedForIpc(parentPath) ? parentPath : null;
+  return (await isPathApprovedForIpcAsync(parentPath)) ? parentPath : null;
 }
 
 export function registerFsHandlers(): void {
@@ -614,7 +706,7 @@ export function registerFsHandlers(): void {
       if (path === 'DRIVES://') {
         return listDrives();
       }
-      return listDirectoryFiles(assertApprovedFsPath(path, 'Directory listing'));
+      return listDirectoryFiles(await assertApprovedFsPath(path, 'Directory listing'));
     } catch (error) {
       if (
         (error instanceof Error ? error.message : String(error)).includes(
@@ -639,27 +731,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     'fs:getDirectoryMetadata',
-    async (_, path: string, hasFiles?: boolean): Promise<DirectoryMetadataResult> => {
-      try {
-        return getDirectoryMetadata(assertApprovedFsPath(path, 'Directory metadata'), hasFiles);
-      } catch (error) {
-        if (
-          (error instanceof Error ? error.message : String(error)).includes(
-            'selected through ShellySVN'
-          )
-        )
-          throw error;
-        console.error('[FS] Directory metadata error:', error);
-        return {
-          parentPath: null,
-          isVersioned: false,
-          statusData: EMPTY_STATUS_RESULT,
-          svnInfo: null,
-          workingCopyUpgradeStatus: null,
-          workingCopyContext: null,
-        };
-      }
-    }
+    async (_, path: string, hasFiles?: boolean): Promise<DirectoryMetadataResult> =>
+      getDirectoryMetadata(await assertApprovedFsPath(path, 'Directory metadata'), hasFiles)
   );
 
   // Get parent directory
@@ -667,7 +740,7 @@ export function registerFsHandlers(): void {
     if (path === 'DRIVES://') return null;
 
     try {
-      return getApprovedParentPath(assertApprovedFsPath(path, 'Parent lookup'));
+      return getApprovedParentPath(await assertApprovedFsPath(path, 'Parent lookup'));
     } catch {
       return null;
     }
@@ -675,16 +748,25 @@ export function registerFsHandlers(): void {
 
   // Shallow SVN status (fast, --depth=immediates)
   ipcMain.handle('fs:getStatus', async (_, path: string) => {
+    if (path === 'DRIVES://') return EMPTY_STATUS_RESULT;
+    let approvedPath: string;
     try {
-      // Don't get SVN status for drives list
-      if (path === 'DRIVES://') {
-        return { directStatus: {}, allEntries: [] };
-      }
-      return getSvnStatus(assertApprovedFsPath(path, 'SVN status'), 'immediates');
+      approvedPath = await assertApprovedFsPath(path, 'SVN status');
     } catch (error) {
       console.error('[FS] Status error:', error);
-      return { directStatus: {}, allEntries: [] };
+      return EMPTY_STATUS_RESULT;
     }
+    try {
+      return await getWorkerFsStatus(approvedPath);
+    } catch (error) {
+      if (isNotAWorkingCopyError(error)) return EMPTY_STATUS_RESULT;
+      throw error;
+    }
+  });
+
+  ipcMain.handle('fs:invalidateStatusSnapshot', async (_, path: string) => {
+    const approvedPath = await assertApprovedFsPath(path, 'Invalidate SVN status snapshot');
+    getStatusService().invalidatePath(approvedPath);
   });
 
   // Deep SVN status (slower, --depth=infinity) for folder aggregation
@@ -694,7 +776,7 @@ export function registerFsHandlers(): void {
       if (path === 'DRIVES://') {
         return { directStatus: {}, allEntries: [] };
       }
-      const approvedPath = assertApprovedFsPath(path, 'Deep SVN status');
+      const approvedPath = await assertApprovedFsPath(path, 'Deep SVN status');
       const statusService = getStatusService();
       const cached = statusService.getDeepStatus(approvedPath);
       if (cached) {
@@ -714,11 +796,11 @@ export function registerFsHandlers(): void {
         approvedPath,
         createDeepStatusProgressSender(event.sender, approvedPath)
       );
-      statusService.setDeepStatus(approvedPath, result);
+      if (result === EMPTY_STATUS_RESULT) throw new Error('Folder status scan cancelled');
       return result;
     } catch (error) {
       console.error('[FS] Deep status error:', error);
-      return { directStatus: {}, allEntries: [] };
+      throw error;
     }
   });
 
@@ -735,7 +817,7 @@ export function registerFsHandlers(): void {
     // Drives list is never versioned
     if (path === 'DRIVES://') return false;
     try {
-      return isVersioned(assertApprovedFsPath(path, 'Version check'));
+      return isVersioned(await assertApprovedFsPath(path, 'Version check'));
     } catch {
       return false;
     }
@@ -748,8 +830,8 @@ export function registerFsHandlers(): void {
       try {
         // File explorer entries are absolute paths. Keep reads constrained to roots
         // selected through ShellySVN, then apply the file-specific validation.
-        const approvedPath = assertApprovedFsPath(path, 'File preview');
-        const validatedPath = validatePath(approvedPath, {
+        const approvedPath = await assertApprovedFsPath(path, 'File preview');
+        const validatedPath = await validatePathAsync(approvedPath, {
           allowAbsolute: true,
           mustExist: true,
           mustBeFile: true,
@@ -782,8 +864,8 @@ export function registerFsHandlers(): void {
     'fs:readImageAsBase64',
     async (_, filePath: string): Promise<{ success: boolean; data?: string; error?: string }> => {
       try {
-        const approvedPath = assertApprovedFsPath(filePath, 'Image preview');
-        const validatedPath = validatePath(approvedPath, {
+        const approvedPath = await assertApprovedFsPath(filePath, 'Image preview');
+        const validatedPath = await validatePathAsync(approvedPath, {
           mustExist: true,
           mustBeFile: true,
           allowedExtensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp'],
@@ -817,7 +899,7 @@ export function registerFsHandlers(): void {
   // Cancel active scan
   ipcMain.handle('fs:cancelScan', async (_, path: string) => {
     try {
-      cancelDeepScan(assertApprovedFsPath(path, 'Scan cancellation'));
+      cancelDeepScan(await assertApprovedFsPath(path, 'Scan cancellation'));
     } catch {
       // Ignore cancellation for paths the renderer is not allowed to address.
     }
@@ -841,21 +923,21 @@ export function registerFsHandlers(): void {
     'fs:copyFile',
     async (_, source: string, target: string): Promise<{ success: boolean; error?: string }> => {
       try {
-        // SECURITY: Validate both paths
-        const validatedSource = validatePath(source, {
+        // SECURITY: Validate both paths (sanitization, approved roots and
+        // symlink audit first, then the file-specific existence checks).
+        const approvedSource = await assertApprovedFsPath(source, 'File copy source');
+        const validatedSource = await validatePathAsync(approvedSource, {
           mustExist: true,
           mustBeFile: true,
           allowAbsolute: true,
         });
-        const validatedTarget = validatePath(target, { allowAbsolute: true });
-        const approvedSource = assertPathApprovedForIpc(validatedSource, 'File copy source');
-        const approvedTarget = assertPathApprovedForIpc(validatedTarget, 'File copy target');
+        const approvedTarget = await assertApprovedFsPath(target, 'File copy target');
 
         // Ensure target directory exists (mkdir with recursive won't throw if exists)
         const targetDir = dirname(approvedTarget);
         await mkdir(targetDir, { recursive: true });
 
-        await fsCopyFile(approvedSource, approvedTarget);
+        await fsCopyFile(validatedSource, approvedTarget);
         return { success: true };
       } catch (err) {
         if (err instanceof InputValidationError) {
@@ -872,14 +954,14 @@ export function registerFsHandlers(): void {
     'fs:writeFile',
     async (_, path: string, content: string): Promise<{ success: boolean; error?: string }> => {
       try {
-        // SECURITY: Validate path (allow absolute for plugin files)
-        // Validate content size (limit to 10MB for safety)
+        // SECURITY: sanitize + approved-root + symlink-audit the path
+        // (allow absolute for plugin files), and validate content size
+        // (limit to 10MB for safety).
         if (content.length > 10 * 1024 * 1024) {
           return { success: false, error: 'Content too large (max 10MB)' };
         }
 
-        const validatedPath = validatePath(path, { allowAbsolute: true });
-        const approvedPath = assertPathApprovedForIpc(validatedPath, 'File write');
+        const approvedPath = await assertApprovedFsPath(path, 'File write');
 
         // Ensure directory exists
         const dir = dirname(approvedPath);
@@ -915,8 +997,7 @@ export function registerFsHandlers(): void {
           return { success: false, error: 'Content too large (max 32MB)' };
         }
 
-        const validatedPath = validatePath(path, { allowAbsolute: true });
-        const approvedPath = assertPathApprovedForIpc(validatedPath, 'Binary file write');
+        const approvedPath = await assertApprovedFsPath(path, 'Binary file write');
         await mkdir(dirname(approvedPath), { recursive: true });
         await fsWriteFile(approvedPath, content);
         return { success: true };
@@ -941,7 +1022,7 @@ export function registerFsHandlers(): void {
       }
     ): Promise<{ success: boolean; error?: string }> => {
       try {
-        const approvedPath = assertPathApprovedForIpc(path, 'File watching');
+        const approvedPath = await assertApprovedFsPath(path, 'File watching');
         const key = watcherKey(event.sender, approvedPath);
 
         if (activeWatchers.has(key)) {
@@ -963,27 +1044,26 @@ export function registerFsHandlers(): void {
           depth: watchSvnOnly ? 0 : undefined,
         });
 
+        const subscription: OwnedWatcher = {
+          watcher,
+          owner: event.sender,
+          path: approvedPath,
+        };
+
         watcher.on('all', (eventType, changedPath) => {
           if (watchSvnOnly && !changedPath.includes('.svn')) {
             return;
           }
 
-          if (
-            !sendToRenderer(event.sender, 'fs:watch:change', {
-              path,
-              eventType,
-              changedPath,
-            })
-          ) {
-            void closeWatchersOwnedBy(event.sender);
-          }
+          // Coalesce burst events (save-storms) into one trailing refresh.
+          queueWatchEvent(subscription, eventType, changedPath, path);
         });
 
         watcher.on('error', (error) => {
           console.error('[FS] Watcher error:', error);
         });
 
-        activeWatchers.set(key, { watcher, owner: event.sender, path: approvedPath });
+        activeWatchers.set(key, subscription);
         event.sender.once('destroyed', () => {
           void closeWatchersOwnedBy(event.sender);
         });
@@ -995,19 +1075,24 @@ export function registerFsHandlers(): void {
   );
 
   ipcMain.handle('fs:unwatch', async (event, path: string): Promise<{ success: boolean }> => {
-    const approvedPath = assertPathApprovedForIpc(path, 'File watching');
-    const key = watcherKey(event.sender, approvedPath);
-    const subscription = activeWatchers.get(key);
-    if (subscription) {
-      await subscription.watcher.close();
-      activeWatchers.delete(key);
+    try {
+      const approvedPath = await assertApprovedFsPath(path, 'File watching');
+      const key = watcherKey(event.sender, approvedPath);
+      const subscription = activeWatchers.get(key);
+      if (subscription) {
+        await disposeOwnedWatcher(subscription);
+        activeWatchers.delete(key);
+      }
+      return { success: true };
+    } catch {
+      // The renderer fires unwatch without awaiting the result; never reject.
+      return { success: true };
     }
-    return { success: true };
   });
 
   ipcMain.handle('fs:exists', async (_, path: string): Promise<boolean> => {
     try {
-      await stat(assertApprovedFsPath(path, 'Path existence check'));
+      await stat(await assertApprovedFsPath(path, 'Path existence check'));
       return true;
     } catch {
       return false;

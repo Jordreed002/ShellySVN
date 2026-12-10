@@ -51,12 +51,14 @@ import type {
   SvnExternalsResult,
   SvnInfoResult,
   SvnListResult,
+  SvnAffectedPathCount,
   SvnLockInfoResult,
   SvnLockListResult,
   SvnLockResult,
   SvnMergeInfoKind,
   SvnMergeInfoResult,
   SvnMutationNotification,
+  SvnMutationFailureNotification,
   SvnNativeAuthEntry,
   SvnOperationRevision,
   SvnOperationProgress,
@@ -69,12 +71,39 @@ import type {
   SvnRevertPreview,
   SvnShelveListResult,
   SvnUnlockResult,
+  SvnUpdateDepth,
   SvnWorkingCopyContext,
   UpdateOptions,
   WebhookDeliverRequest,
   WebhookDeliverResult,
+  LocalStatusServerInfo,
   WorkingCopyInfo,
   WorkingCopyHealthReport,
+  InterruptedMutationRecord,
+  AuthRevealResult,
+  InterruptedMutationRecoveryPlan,
+  InterruptedMutationRecoveryStepResult,
+  StaleWorkingCopyLockInfo,
+  ApplyRelinkResult,
+  LockForceConfirmation,
+  PristineAnalysisOptions,
+  PristineAnalysisResult,
+  RelinkProposal,
+  RevpropConfirmation,
+  RevpropEditResult,
+  RevpropValueResult,
+  SecretScanOptions,
+  SecretScanResult,
+  SslFailureKind,
+  SvnDiskFullErrorDetails,
+  SvnLockForceResult,
+  SvnLockRecordResult,
+  SvnRepoLayout,
+  SvnWorkingCopyRepairPlan,
+  SvnWorkingCopyRepairResult,
+  SwitchRelocateInput,
+  SwitchRelocateValidationResult,
+  WcRelinkDetectionResult,
 } from './types';
 
 type IpcCall<Args extends unknown[], Result> = {
@@ -88,6 +117,8 @@ type RevisionResult = {
   revision: SvnOperationRevision;
   error?: string;
   output?: string;
+  /** Typed ENOSPC details present when the operation failed for lack of disk space. */
+  diskFull?: SvnDiskFullErrorDetails;
 };
 
 export interface IpcInvokeContract {
@@ -125,6 +156,32 @@ export interface IpcInvokeContract {
     AiConflictProposalResult
   >;
   'ai:cancel': IpcCall<[operationId: string], OperationResult>;
+  'ai:credentials:summary': IpcCall<[], import('./types').AiCredentialsSummary>;
+  'ai:credentials:save': IpcCall<
+    [input: import('./types').AiProviderCredentialInput],
+    OperationResult
+  >;
+  'ai:credentials:remove': IpcCall<
+    [provider: import('./types').AiProviderId],
+    { success: boolean }
+  >;
+  'ai:custom-providers:upsert': IpcCall<
+    [input: import('./types').AiCustomProviderUpsertInput],
+    { success: boolean; id?: string; error?: string }
+  >;
+  'ai:estimateCost': IpcCall<
+    [request: import('./types').AiCostEstimateRequest],
+    import('./types').AiCostEstimate
+  >;
+  'ai:listModels': IpcCall<
+    [provider: import('./types').AiProviderId],
+    import('./types').AiModelInfo[]
+  >;
+  'ai:consent:get': IpcCall<
+    [workingCopyPath: string],
+    import('./types').AiWorkingCopyConsent | null
+  >;
+  'ai:consent:set': IpcCall<[workingCopyPath: string, aiEnabled: boolean], { success: boolean }>;
   'svn:capabilities': IpcCall<
     [],
     { shelving: boolean; nativeShelving: boolean; remoteProperties: boolean }
@@ -132,8 +189,16 @@ export interface IpcInvokeContract {
   'svn:getActiveWorkingCopyMutations': IpcCall<[], string[]>;
   'svn:nativeAuth:list': IpcCall<[patterns?: string[]], SvnNativeAuthEntry[]>;
   'svn:nativeAuth:remove': IpcCall<[patterns: string[]], { success: boolean; output?: string }>;
+  'svn:verifyCredentials': IpcCall<
+    [url: string, username: string, password: string],
+    import('./types').SvnCredentialVerifyResult
+  >;
   'svn:cat': IpcCall<[target: string, revision?: string, workerJobId?: string], SvnCatResult>;
   'svn:status': IpcCall<[path: string, workerJobId?: string], import('./types').SvnStatusResult>;
+  'svn:statusSummary': IpcCall<
+    [path: string, workerJobId?: string],
+    import('./types').SvnStatusSummary
+  >;
   'svn:statusRemote': IpcCall<
     [path: string, workerJobId?: string],
     import('./types').SvnStatusResult
@@ -203,9 +268,12 @@ export interface IpcInvokeContract {
     ],
     RevisionResult
   >;
-  'svn:commit': IpcCall<[paths: string[], message: string], RevisionResult>;
+  'svn:commit': IpcCall<
+    [paths: string[], message: string, unversionedPaths?: string[]],
+    RevisionResult
+  >;
   'svn:commitWithProgress': IpcCall<
-    [operationId: string, paths: string[], message: string],
+    [operationId: string, paths: string[], message: string, unversionedPaths?: string[]],
     RevisionResult
   >;
   'svn:cancelOperation': IpcCall<[operationId: string], OperationResult>;
@@ -218,12 +286,26 @@ export interface IpcInvokeContract {
   'svn:delete': IpcCall<[paths: string[]], OperationResult>;
   'svn:cleanup': IpcCall<[path: string, options?: SvnCleanupOptions], OperationResult>;
   'svn:cleanupPreview': IpcCall<[path: string], SvnCleanupPreview>;
+  'svn:repairWorkingCopy': IpcCall<[plan: SvnWorkingCopyRepairPlan], SvnWorkingCopyRepairResult>;
   'svn:lock': IpcCall<[path: string, message?: string], OperationResult>;
   'svn:unlock': IpcCall<[path: string, force?: boolean], OperationResult>;
   'svn:lockInfo': IpcCall<[path: string], SvnLockInfoResult>;
   'svn:lockForce': IpcCall<[path: string, message?: string], SvnLockResult>;
   'svn:unlockForce': IpcCall<[path: string], SvnUnlockResult>;
   'svn:lockList': IpcCall<[path: string], SvnLockListResult>;
+  'svn:lockRecord': IpcCall<[path: string], SvnLockRecordResult>;
+  'svn:stealLock': IpcCall<
+    [path: string, comment?: string, confirmation?: LockForceConfirmation],
+    SvnLockForceResult
+  >;
+  'svn:breakLock': IpcCall<
+    [path: string, confirmation?: LockForceConfirmation],
+    SvnLockForceResult
+  >;
+  'svn:setLockComment': IpcCall<
+    [path: string, comment: string, confirmation?: LockForceConfirmation],
+    SvnLockForceResult
+  >;
   'svn:checkout': IpcCall<
     [
       url: string,
@@ -246,18 +328,43 @@ export interface IpcInvokeContract {
     RevisionResult
   >;
   'svn:cancelCheckout': IpcCall<[checkoutId: string], OperationResult>;
-  'svn:export': IpcCall<[url: string, path: string, revision?: string], RevisionResult>;
+  'svn:export': IpcCall<
+    [url: string, path: string, revision?: string, options?: import('./types').SvnExportOptions],
+    RevisionResult
+  >;
   'svn:exportWithProgress': IpcCall<
-    [operationId: string, url: string, path: string, revision?: string],
+    [
+      operationId: string,
+      url: string,
+      path: string,
+      revision?: string,
+      options?: import('./types').SvnExportOptions,
+    ],
     RevisionResult
   >;
-  'svn:import': IpcCall<[path: string, url: string, message: string], RevisionResult>;
+  'svn:import': IpcCall<
+    [path: string, url: string, message: string, options?: import('./types').SvnImportOptions],
+    RevisionResult
+  >;
   'svn:importWithProgress': IpcCall<
-    [operationId: string, path: string, url: string, message: string],
+    [
+      operationId: string,
+      path: string,
+      url: string,
+      message: string,
+      options?: import('./types').SvnImportOptions,
+    ],
     RevisionResult
   >;
-  'svn:resolve': IpcCall<[path: string, resolution: string], OperationResult>;
+  'svn:resolve': IpcCall<
+    [path: string, resolution: string, depth?: SvnUpdateDepth],
+    OperationResult
+  >;
   'svn:switch': IpcCall<[path: string, url: string, revision?: string], RevisionResult>;
+  'svn:validateSwitchOrRelocate': IpcCall<
+    [input: SwitchRelocateInput],
+    SwitchRelocateValidationResult
+  >;
   'svn:copy': IpcCall<
     [src: string, dst: string, message: string, authSessionId?: string],
     RevisionResult
@@ -306,6 +413,20 @@ export interface IpcInvokeContract {
   'svn:shelve:save': IpcCall<[name: string, path: string, message?: string], OperationResult>;
   'svn:shelve:apply': IpcCall<[name: string, path: string], OperationResult>;
   'svn:shelve:delete': IpcCall<[name: string, path: string], OperationResult>;
+  'svn:shelve:rename': IpcCall<
+    [name: string, path: string, newName: string],
+    OperationResult
+  >;
+  'svn:shelve:diff': IpcCall<
+    [name: string, path: string, against?: import('./types').SvnShelveDiffAgainst],
+    import('./types').SvnShelveDiffResult
+  >;
+  'svn:shelve:export': IpcCall<
+    [name: string, path: string, outputPath: string],
+    OperationResult
+  >;
+  'svn:shelve:import': IpcCall<[portableShelfPath: string, targetWorkingCopyPath: string], OperationResult>;
+  'svn:createSampleRepository': IpcCall<[], import('./types').SampleRepositoryResult>;
   'svn:proplist': IpcCall<[path: string, options?: SvnPropertyGetOptions], SvnPropertyListResult>;
   'svn:propget': IpcCall<
     [target: string, name: string, options?: SvnPropertyGetOptions],
@@ -327,6 +448,17 @@ export interface IpcInvokeContract {
     OperationResult
   >;
   'svn:revpropdel': IpcCall<[target: string, name: string, revision: string], OperationResult>;
+  'svn:getRevprop': IpcCall<[url: string, revision: string, propName: string], RevpropValueResult>;
+  'svn:editRevprop': IpcCall<
+    [
+      url: string,
+      revision: string,
+      propName: string,
+      newValue: string,
+      confirmation?: RevpropConfirmation,
+    ],
+    RevpropEditResult
+  >;
   'svn:blame': IpcCall<
     [path: string, startRevision?: number, endRevision?: number, workerJobId?: string],
     SvnBlameResult
@@ -339,6 +471,10 @@ export interface IpcInvokeContract {
       authSessionId?: string,
     ],
     SvnListResult
+  >;
+  'svn:countAffectedPaths': IpcCall<
+    [url: string, revision: string, jobId?: string],
+    SvnAffectedPathCount
   >;
   'svn:patch:create': IpcCall<
     [paths: string[], outputPath: string],
@@ -367,12 +503,30 @@ export interface IpcInvokeContract {
     OperationResult
   >;
   'svn:diagnostics': IpcCall<[workingCopyPath: string], RepoDiagnostics>;
-  'svn:workingCopyHealth': IpcCall<[workingCopyPath: string], WorkingCopyHealthReport>;
+  'svn:getRepositoryLayout': IpcCall<[url: string, authSessionId?: string], SvnRepoLayout>;
+  'svn:analyzePristine': IpcCall<
+    [workingCopyPath: string, options?: Omit<PristineAnalysisOptions, 'signal'>],
+    PristineAnalysisResult
+  >;
+  'svn:scanSecrets': IpcCall<
+    [paths: string[], options?: Omit<SecretScanOptions, 'signal'>],
+    SecretScanResult
+  >;
+  'svn:detectWcRelinks': IpcCall<[], WcRelinkDetectionResult>;
+  'svn:applyWcRelink': IpcCall<[proposal: RelinkProposal], ApplyRelinkResult>;
+  'svn:workingCopyHealth': IpcCall<
+    [workingCopyPath: string, workerJobId?: string],
+    WorkingCopyHealthReport
+  >;
   'svn:commandTimeline': IpcCall<[], SvnCommandTimelineEntry[]>;
   'svn:commandTimeline:clear': IpcCall<[], OperationResult>;
   'svn:trustServerCertificate': IpcCall<
     [url: string, errorText: string],
     { success: boolean; error?: string }
+  >;
+  'svn:rejectServerCertificate': IpcCall<
+    [url: string, errorText: string],
+    { success: boolean; error?: string; failureKind?: SslFailureKind }
   >;
 
   'fs:listDirectory': IpcCall<[path: string], FileInfo[]>;
@@ -381,6 +535,7 @@ export interface IpcInvokeContract {
   'fs:getParent': IpcCall<[path: string], string | null>;
   'fs:getStatus': IpcCall<[path: string], FsStatusResult>;
   'fs:getDeepStatus': IpcCall<[path: string], FsStatusResult>;
+  'fs:invalidateStatusSnapshot': IpcCall<[path: string], void>;
   'fs:applyStatus': IpcCall<
     [
       files: FileInfo[],
@@ -462,6 +617,7 @@ export interface IpcInvokeContract {
   'auth:list': IpcCall<[], AuthListEntry[]>;
   'auth:clear': IpcCall<[], OperationResult>;
   'auth:isEncryptionAvailable': IpcCall<[], boolean>;
+  'auth:reveal': IpcCall<[realm: string], AuthRevealResult>;
 
   'monitor:getWorkingCopies': IpcCall<[], WorkingCopyInfo[]>;
   'monitor:addWorkingCopy': IpcCall<[path: string], OperationResult>;
@@ -508,6 +664,23 @@ export interface IpcInvokeContract {
   'shell:updateOverlay': IpcCall<[path: string, status: string], OperationResult>;
   'shell:clearOverlay': IpcCall<[path: string], OperationResult>;
   'shell:clearAllOverlays': IpcCall<[], OperationResult>;
+
+  'lifecycle:getStaleWorkingCopyLocks': IpcCall<[], StaleWorkingCopyLockInfo[]>;
+  'lifecycle:removeStaleWorkingCopyLock': IpcCall<[workingCopyPath: string], OperationResult>;
+  'lifecycle:getInterruptedWorkingCopyMutations': IpcCall<[], InterruptedMutationRecord[]>;
+  'lifecycle:clearInterruptedWorkingCopyMutations': IpcCall<[], OperationResult>;
+  'lifecycle:getInterruptedMutationRecoveryPlans': IpcCall<[], InterruptedMutationRecoveryPlan[]>;
+  'lifecycle:executeInterruptedMutationRecoveryPlan': IpcCall<
+    [workingCopyPath: string],
+    {
+      success: boolean;
+      error?: string;
+      workingCopyPath?: string;
+      steps?: InterruptedMutationRecoveryStepResult[];
+    }
+  >;
+
+  'status:local-server-info': IpcCall<[], LocalStatusServerInfo | null>;
 }
 
 export type IpcInvokeChannel = keyof IpcInvokeContract;
@@ -516,10 +689,12 @@ export type IpcInvokeResult<C extends IpcInvokeChannel> = IpcInvokeContract[C]['
 
 export type IpcEventContract = {
   'svn:mutation': SvnMutationNotification;
+  'svn:mutationFailed': SvnMutationFailureNotification;
   'svn:workingCopyMutationStateChanged': string[];
   'svn:checkout:progress': CheckoutProgress & { checkoutId?: string };
   'svn:update:progress': CheckoutProgress & { updateId?: string };
   'svn:operation:progress': SvnOperationProgress;
+  'svn:repairProgress': import('./types').SvnWorkingCopyRepairProgress;
   'fs:watch:change': { path: string; eventType: string; changedPath: string };
   'fs:deepStatus:progress': DeepStatusProgress;
   'deep-link': {
@@ -530,6 +705,10 @@ export type IpcEventContract = {
     requiresConfirmation?: boolean;
   };
   'updater:state': AppUpdateState;
+  'lifecycle:staleWorkingCopyLock': StaleWorkingCopyLockInfo;
+  'lifecycle:interruptedWorkingCopyMutations': InterruptedMutationRecord[];
+  'lifecycle:interruptedMutationRecoveryPlan': InterruptedMutationRecoveryPlan;
+  'ai:stream': import('./types').AiStreamEvent;
 };
 
 export type IpcEventChannel = keyof IpcEventContract;

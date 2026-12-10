@@ -14,25 +14,26 @@ const terminateProcessTree = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('child_process', () => ({ spawn }));
 vi.mock('../../utils/process-tree', () => ({ terminateProcessTree }));
 
-vi.mock('fs', async () => {
-  const actual = await vi.importActual<typeof import('fs')>('fs');
+vi.mock('fs/promises', async () => {
+  const actual = await vi.importActual<typeof import('fs/promises')>('fs/promises');
   return {
     ...actual,
-    accessSync: vi.fn(),
-    statSync: vi.fn(() => ({ isFile: () => true })),
+    access: vi.fn().mockResolvedValue(undefined),
+    stat: vi.fn().mockResolvedValue({ isFile: () => true }),
   };
 });
 
 vi.mock('../../utils/approved-paths', () => ({
   // Passthrough: return the path unchanged so the hook can run.
   assertPathApprovedForIpc: vi.fn((path: string) => path),
+  assertPathApprovedForIpcAsync: vi.fn((path: string) => path),
 }));
 
 vi.mock('../../utils/safe-renderer-send', () => ({ sendToRenderer: vi.fn() }));
 
 vi.mock('electron', () => ({ BrowserWindow: vi.fn() }));
 
-import { accessSync, statSync } from 'fs';
+import { access, stat } from 'fs/promises';
 import { executeHook, type HookScript, type HookContext } from '../HookExecutor';
 
 function makeChild(): EventEmitter & {
@@ -87,6 +88,7 @@ describe('executeHook — argv and exit code', () => {
     spawn.mockReturnValue(child);
 
     const promise = executeHook(baseHook, baseContext);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
     child.emit('close', 0);
     const result = await promise;
 
@@ -102,9 +104,25 @@ describe('executeHook — argv and exit code', () => {
         '42',
         '--force',
       ],
-      expect.objectContaining({ detached: true })
+      expect.objectContaining({ detached: true, windowsHide: true })
     );
     expect(result).toMatchObject({ success: true, exitCode: 0 });
+  });
+
+  it('only permits a visible Windows console when the hook explicitly requests one', async () => {
+    const child = makeChild();
+    spawn.mockReturnValue(child);
+
+    const promise = executeHook({ ...baseHook, showConsole: true }, baseContext);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
+    child.emit('close', 0);
+    await promise;
+
+    expect(spawn).toHaveBeenCalledWith(
+      baseHook.path,
+      expect.any(Array),
+      expect.objectContaining({ windowsHide: false, stdio: 'inherit' })
+    );
   });
 
   it('reports failure with stderr when the hook exits non-zero', async () => {
@@ -112,6 +130,7 @@ describe('executeHook — argv and exit code', () => {
     spawn.mockReturnValue(child);
 
     const promise = executeHook(baseHook, baseContext);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
     child.stderr?.emit('data', Buffer.from('blocked by policy'));
     child.emit('close', 1);
     const result = await promise;
@@ -126,7 +145,7 @@ describe('executeHook — Windows executable validation', () => {
   const originalPlatform = process.platform;
 
   beforeEach(() => {
-    vi.mocked(statSync).mockReturnValue({ isFile: () => true } as never);
+    vi.mocked(stat).mockResolvedValue({ isFile: () => true } as never);
   });
 
   afterEach(() => {
@@ -147,10 +166,11 @@ describe('executeHook — Windows executable validation', () => {
     spawn.mockReturnValue(child);
 
     const promise = executeHook(baseHook, baseContext);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
     child.emit('close', 0);
     await promise;
 
-    expect(accessSync).not.toHaveBeenCalled();
+    expect(access).not.toHaveBeenCalled();
   });
 
   it('checks X_OK on POSIX', async () => {
@@ -163,10 +183,11 @@ describe('executeHook — Windows executable validation', () => {
     spawn.mockReturnValue(child);
 
     const promise = executeHook(baseHook, baseContext);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
     child.emit('close', 0);
     await promise;
 
-    expect(accessSync).toHaveBeenCalled();
+    expect(access).toHaveBeenCalled();
   });
 });
 

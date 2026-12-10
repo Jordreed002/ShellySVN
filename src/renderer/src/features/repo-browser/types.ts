@@ -111,6 +111,7 @@ export interface ComparandOption {
 export type ProblemKind =
   | 'tree-conflict'
   | 'text-conflict'
+  | 'missing'
   | 'needs-cleanup'
   | 'stale-lock'
   | 'floating-external'
@@ -150,13 +151,6 @@ export interface LogEntry {
   build?: 'passed' | 'failed' | 'running';
   /** Issue reference extracted via the repository's `bugtraq:logregex` property. */
   issue?: string;
-}
-
-/** A local `svn shelf` — the nearest thing SVN has to a pull request. */
-export interface Shelf {
-  name: string;
-  fileCount: number;
-  created: string;
 }
 
 /** Sort state for the contents list. */

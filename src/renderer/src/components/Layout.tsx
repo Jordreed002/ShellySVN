@@ -1,27 +1,68 @@
-import { lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { BrainCircuit, PanelLeft, Search, StickyNote } from 'lucide-react';
+import {
+  Archive,
+  BrainCircuit,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  StickyNote,
+} from 'lucide-react';
 import { REVIEW_CENTER_OPEN_EVENT } from '@renderer/features/ai-review-center/reviewCenterEvents';
 
 import { useSettings } from '@renderer/hooks/useSettings';
 import { useVisualSettings } from '@renderer/hooks/useVisualSettings';
+import { useShortcutBindings } from '@renderer/hooks/useShortcutBindings';
+import { normalizeShortcutKey, shortcutComboFromEvent } from '@renderer/lib/shortcutStore';
 
-import { RepositoryPillButton } from './layout/RepositoryPillButton';
-import { describeRepositoryPill } from './layout/repositoryPill';
-import { ShellMark } from './ShellMark';
+import { SHELL_ICON, shellIconButtonClass } from './layout/shellIconButton';
+import { ariaShortcut, formatShortcut, isMacPlatform } from '@renderer/lib/platformKeys';
 import { GlobalBatchProgress } from '@renderer/features/working-copy-command-center/GlobalBatchProgress';
+
+import { TabBar } from './layout/TabBar';
+import {
+  NotificationCenterBell,
+  NotificationCenterPanel,
+  ToastStack,
+} from './layout/NotificationCenter';
+import { QuickActionsMenuButton } from './layout/QuickActionsMenu';
+import { FolderDropZone } from './layout/DropOverlay';
+import { OperationNotifications } from './layout/OperationNotifications';
+import {
+  activateTab,
+  closeOtherTabs,
+  closeTab,
+  ensureTabSessionHydrated,
+  getTabSession,
+  openTab,
+  recordActiveTabRoute,
+  useTabSession,
+  type ShellTab,
+} from '@renderer/lib/tabsStore';
+import {
+  planSessionRestore,
+  type SessionRestorePlan,
+} from '@renderer/lib/sessionRestore';
+import {
+  useDiffWizardRequest,
+  useNotificationCenterOpenEvent,
+  useShelfManagerOpenState,
+} from '@renderer/lib/shellActions';
 
 const Sidebar = lazy(() => import('./Sidebar').then((mod) => ({ default: mod.Sidebar })));
 const StatusBar = lazy(() => import('./ui/StatusBar').then((mod) => ({ default: mod.StatusBar })));
 const UpdateBanner = lazy(() =>
   import('./ui/UpdateBanner').then((mod) => ({ default: mod.UpdateBanner }))
 );
-const RepositoryPillControl = lazy(() =>
-  import('./layout/RepositoryPillControl').then((mod) => ({ default: mod.RepositoryPillControl }))
-);
 const TitlebarControls = lazy(() =>
   import('./layout/TitlebarControls').then((mod) => ({ default: mod.TitlebarControls }))
+);
+const ShelfManagerDialog = lazy(() =>
+  import('./ui/ShelfManagerDialog').then((mod) => ({ default: mod.ShelfManagerDialog }))
+);
+const DiffWizard = lazy(() =>
+  import('./ui/DiffWizard').then((mod) => ({ default: mod.DiffWizard }))
 );
 
 const OnboardingController = lazy(() =>
@@ -53,24 +94,8 @@ interface LayoutProps {
   children: ReactNode;
 }
 
-/**
- * `.ibtn` from the prototype: a 32px square ghost control that fills in on hover
- * and adopts the accent when it represents an "on" state.
- */
-const ICON_BUTTON_BASE =
-  'titlebar-no-drag w-8 h-8 grid place-items-center rounded-lg border transition-fast';
-const ICON_BUTTON_IDLE =
-  'bg-transparent border-transparent text-text-secondary hover:bg-bg-tertiary hover:border-border hover:text-text';
-const ICON_BUTTON_ON = 'bg-accent/10 border-accent/40 text-accent';
+const iconButtonClass = shellIconButtonClass;
 
-function iconButtonClass(active = false): string {
-  return `${ICON_BUTTON_BASE} ${active ? ICON_BUTTON_ON : ICON_BUTTON_IDLE}`;
-}
-
-/** Open the settings dialog (owned by the sidebar, reached by event). */
-function openSettings(): void {
-  window.dispatchEvent(new CustomEvent('shellysvn:open-settings'));
-}
 
 export function SidebarFallback() {
   return (
@@ -108,17 +133,40 @@ export function Layout({ children }: LayoutProps) {
   const [isMaximized, setIsMaximized] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isDarkTheme, setIsDarkTheme] = useState(true);
-  const { settings, updateSettings } = useSettings();
+  const [notificationPanelOpen, setNotificationPanelOpen] = useState(false);
+  /* The panel portals out of the bell's box, so it anchors to it by ref. */
+  const notificationBellRef = useRef<HTMLButtonElement | null>(null);
+  const [restorePlan, setRestorePlan] = useState<SessionRestorePlan | null>(null);
+  const [restoreCtaDismissed, setRestoreCtaDismissed] = useState(false);
+  const { settings, isLoading: settingsLoading, updateSettings, addRecentRepo } = useSettings();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const isMac = navigator.platform.toLowerCase().includes('mac');
+  const tabSession = useTabSession();
+  const diffWizard = useDiffWizardRequest();
+  const shelfManager = useShelfManagerOpenState();
+  useNotificationCenterOpenEvent(() => setNotificationPanelOpen(true));
+
+  // Remappable keybindings for the global shell shortcuts (see keydown effect).
+  const { bindings: shortcutBindings } = useShortcutBindings();
+
+  const isMac = isMacPlatform();
   const isWindows = navigator.platform.toLowerCase().includes('win');
+
+  /** Current binding for a shell shortcut, in this platform's words. */
+  const shortcutFor = (id: string, fallback: string) => {
+    const binding = shortcutBindings.find((candidate) => candidate.id === id);
+    const key = binding?.enabled ? normalizeShortcutKey(binding.currentKey) : '';
+    const canonical = key || fallback;
+    return { label: formatShortcut(canonical, isMac), aria: ariaShortcut(canonical, isMac) };
+  };
+  const paletteShortcut = shortcutFor('command-palette-quick', 'Ctrl+K');
+  const sidebarShortcut = shortcutFor('toggle-sidebar', 'Ctrl+B');
+  const reviewShortcut = shortcutFor('ai-review-center', 'Ctrl+Shift+A');
 
   const routerState = useRouterState();
   const search = routerState.location.search as CommonSearchSchema;
   const currentPath = search?.path;
-  const browsedUrl = search?.url;
   const recentRepositories = useMemo(
     () => settings.recentRepositories || [],
     [settings.recentRepositories]
@@ -133,7 +181,6 @@ export function Layout({ children }: LayoutProps) {
       (repo) => currentPath === repo || currentPath.startsWith(repo + '/')
     );
   }, [currentPath, search?.localPath, recentRepositories]);
-  const repositoryPillFallback = describeRepositoryPill({ workingCopyPath, browsedUrl });
 
   useVisualSettings(settings);
 
@@ -215,52 +262,68 @@ export function Layout({ children }: LayoutProps) {
   }, []);
 
   useEffect(() => {
+    // Global shell shortcuts, routed through the remappable binding registry
+    // (#12) so user overrides from the customize tab take effect app-wide.
+    // With no overrides the resolved bindings equal the defaults, preserving
+    // the original hardcoded behaviour exactly (⌘K / ⌘⇧P palette, ⌘B sidebar,
+    // ⌘⇧A AI review center, ⌥⌘P performance dashboard, ? cheat sheet).
+    const enabledKey = (id: string): string | null => {
+      const binding = shortcutBindings.find((candidate) => candidate.id === id);
+      if (!binding || !binding.enabled) return null;
+      return normalizeShortcutKey(binding.currentKey) || null;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Command palette: ⌘K / Ctrl+K (the advertised shortcut) and Ctrl/Cmd+Shift+P.
-      // Don't hijack ⌘K while typing in a text field.
+      const combo = shortcutComboFromEvent(e);
+      if (!combo) return;
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         !!target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === 'k' &&
-        !isTyping
-      ) {
+      const isTextEntry =
+        !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+
+      // Command palette: the advertised quick-open key (⌘K / Ctrl+K) and
+      // Ctrl/Cmd+Shift+P. Don't hijack the quick-open key while typing.
+      const quickPaletteKey = enabledKey('command-palette-quick');
+      if (quickPaletteKey && combo === quickPaletteKey && !isTyping) {
         e.preventDefault();
         setShowCommandPalette(true);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+      const paletteKey = enabledKey('command-palette');
+      if (paletteKey && combo === paletteKey) {
         e.preventDefault();
         setShowCommandPalette(true);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+      const sidebarKey = enabledKey('toggle-sidebar');
+      if (sidebarKey && combo === sidebarKey) {
         e.preventDefault();
         toggleSidebar();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+      const reviewCenterKey = enabledKey('ai-review-center');
+      if (reviewCenterKey && combo === reviewCenterKey) {
         e.preventDefault();
         setShowAiReviewCenter((previous) => !previous);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'p') {
+      const dashboardKey = enabledKey('performance-dashboard');
+      if (dashboardKey && combo === dashboardKey) {
         e.preventDefault();
-        setShowPerformanceDashboard((prev) => !prev);
+        setShowPerformanceDashboard((previous) => !previous);
         return;
       }
 
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const target = e.target as HTMLElement;
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+      const helpKey = enabledKey('shortcut-help');
+      if (helpKey && combo === helpKey) {
+        if (isTextEntry) return;
         e.preventDefault();
         setShowShortcuts(true);
       }
@@ -268,7 +331,7 @@ export function Layout({ children }: LayoutProps) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleSidebar]);
+  }, [shortcutBindings, toggleSidebar]);
 
   useEffect(() => {
     const open = () => setShowAiReviewCenter(true);
@@ -279,6 +342,104 @@ export function Layout({ children }: LayoutProps) {
   const handleGoToPath = (targetPath: string) => {
     navigate({ to: '/files', search: { path: targetPath } });
   };
+
+  /* ── tabs (#83) + session restore (#84) ─────────────────────────────────── */
+
+  const navigateToTab = useCallback(
+    (tab: ShellTab) => {
+      navigate({
+        to: tab.route.pathname,
+        search: tab.route.search as Record<string, never>,
+      });
+    },
+    [navigate]
+  );
+
+  /** The one open-a-working-copy flow: recents → tab → file explorer. */
+  const handleOpenWorkingCopy = useCallback(
+    async (path: string) => {
+      await addRecentRepo(path);
+      openTab(path);
+      navigate({ to: '/files', search: { path } });
+    },
+    [addRecentRepo, navigate]
+  );
+
+  const handleActivateTab = useCallback(
+    (tab: ShellTab) => {
+      activateTab(tab.id);
+      navigateToTab(tab);
+    },
+    [navigateToTab]
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      closeTab(tabId);
+      const session = getTabSession();
+      const active = session.tabs.find((tab) => tab.id === session.activeTabId);
+      if (active) navigateToTab(active);
+      else navigate({ to: '/' });
+    },
+    [navigate, navigateToTab]
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    (tabId: string) => {
+      closeOtherTabs(tabId);
+      const session = getTabSession();
+      const active = session.tabs.find((tab) => tab.id === session.activeTabId);
+      if (active) navigateToTab(active);
+    },
+    [navigateToTab]
+  );
+
+  // Record the active tab's last-visited route as the router moves (#83).
+  const locationPathname = routerState.location.pathname;
+  const locationSearch = JSON.stringify(routerState.location.search ?? {});
+  useEffect(() => {
+    recordActiveTabRoute({
+      pathname: locationPathname,
+      search: JSON.parse(locationSearch) as Record<string, unknown>,
+    });
+  }, [locationPathname, locationSearch]);
+
+  // Session restore (#84): once, after settings and the persisted tab session
+  // are in. 'lastRepo' restores the saved session (or falls back to the most
+  // recent repository); 'welcome' stays home with the session restorable via
+  // the CTA; 'empty' does nothing.
+  const restoreAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (restoreAttemptedRef.current || settingsLoading) return;
+    restoreAttemptedRef.current = true;
+    void ensureTabSessionHydrated().then(() => {
+      const plan = planSessionRestore({
+        startupAction: settings.startupAction,
+        session: getTabSession(),
+        recentRepositories,
+      });
+      if (plan.action === 'restore' && plan.activeTab) {
+        handleActivateTab(plan.activeTab);
+      } else if (plan.action === 'open-recent') {
+        void handleOpenWorkingCopy(plan.path);
+      }
+      setRestorePlan(plan);
+    });
+  }, [settingsLoading, settings.startupAction, recentRepositories, handleActivateTab, handleOpenWorkingCopy]);
+
+  const showRestoreCta =
+    restorePlan?.action === 'home-restorable' &&
+    restoreCtaDismissed === false &&
+    locationPathname === '/';
+
+  const handleRestoreSession = useCallback(() => {
+    if (restorePlan?.action !== 'home-restorable') return;
+    const session = getTabSession();
+    const active =
+      session.tabs.find((tab) => tab.id === session.activeTabId) ?? session.tabs[0] ?? null;
+    if (active) handleActivateTab(active);
+    setRestoreCtaDismissed(true);
+  }, [restorePlan, handleActivateTab]);
 
   const handleMinimize = () => {
     window.api.app.window.minimize();
@@ -298,73 +459,61 @@ export function Layout({ children }: LayoutProps) {
     void updateSettings({ theme: isDarkTheme ? 'light' : 'dark' });
   };
 
-  const accountName = settings.savedCredentials?.[0]?.username ?? '';
+  const shelfWorkingCopyPath = workingCopyPath ?? recentRepositories[0] ?? '';
   return (
     <div className="flex flex-col h-screen shell-backdrop text-text overflow-hidden">
-      {/* Top bar — prototype `.top`: brand · repository pill · search · controls */}
+      {/*
+       * Top bar — chrome only: the sidebar toggle, the one command search, the
+       * global utilities and the window controls. Workspace identity, the
+       * selected working copy and its views (Changes / History / Repository)
+       * live once, in the sidebar, so nothing here repeats them.
+       */}
       <header
-        className={`relative z-20 h-[50px] flex-shrink-0 flex items-center gap-[13px] px-3.5 bg-bg-secondary border-b border-border shadow-card titlebar-drag ${
-          isMac ? 'pl-[92px]' : ''
+        className={`app-topbar relative z-20 h-11 flex-shrink-0 flex items-center gap-2 pr-3 bg-bg border-b border-border titlebar-drag ${
+          isMac ? 'pl-[84px]' : 'pl-2'
         }`}
       >
-        {/* Brand */}
-        <div className="flex items-center gap-2.5 flex-shrink-0 select-none">
-          <ShellMark className="w-[21px] h-[21px] text-accent" />
-          <span className="text-[14.5px] font-bold tracking-[-0.025em] leading-none">
-            Shelly<span className="text-accent">SVN</span>
-          </span>
-        </div>
-
-        {/* Repository pill */}
-        <Suspense
-          fallback={
-            <RepositoryPillButton
-              pill={repositoryPillFallback}
-              onActivate={() => setShowCommandPalette(true)}
-              busy
-            />
-          }
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          className={iconButtonClass(false)}
+          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!sidebarCollapsed}
+          aria-keyshortcuts={sidebarShortcut.aria}
+          title={`${sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (${sidebarShortcut.label})`}
         >
-          <RepositoryPillControl
-            workingCopyPath={workingCopyPath}
-            browsedUrl={browsedUrl}
-            recentRepositories={recentRepositories}
-            onActivate={() => setShowCommandPalette(true)}
-          />
-        </Suspense>
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className={SHELL_ICON} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className={SHELL_ICON} aria-hidden="true" />
+          )}
+        </button>
 
-        {/* Centred search — a button that opens the command palette */}
+        {/* Drag region — location lives in the sidebar's selected working copy. */}
+        <div className="min-w-0 flex-1 self-stretch" aria-hidden="true" />
+
+        {/* The one command search — opens the command palette */}
         <button
           type="button"
           onClick={() => setShowCommandPalette(true)}
-          className="titlebar-no-drag group flex-1 min-w-0 max-w-[470px] mx-auto h-[34px] flex items-center gap-2.5 px-3 rounded-[9px] bg-bg border border-border hover:border-border-strong text-[13px] text-text-muted cursor-text transition-fast"
-          aria-label="Run a command — opens the command palette"
-          aria-keyshortcuts="Meta+K Control+K"
-          title="Run a command (⌘K)"
+          className="command-search titlebar-no-drag group flex h-7 w-7 flex-shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-bg-secondary text-12.5 text-text-muted transition-fast hover:border-border-strong hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 md:w-[220px] md:justify-start md:px-2 lg:w-[260px]"
+          aria-label="Search and run commands — opens the command palette"
+          aria-keyshortcuts={paletteShortcut.aria}
+          title={`Search and run commands (${paletteShortcut.label})`}
         >
-          <Search
-            className="w-[15px] h-[15px] flex-shrink-0 group-hover:text-text-secondary transition-fast"
-            aria-hidden="true"
-          />
-          <span className="flex-1 min-w-0 truncate text-left">Run a command</span>
-          <span className="kbd flex-shrink-0" aria-hidden="true">
-            ⌘K
+          <Search className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+          <span className="hidden min-w-0 flex-1 truncate text-left md:inline">
+            Search or run a command…
+          </span>
+          <span className="kbd hidden flex-shrink-0 md:inline-flex" aria-hidden="true">
+            {paletteShortcut.label}
           </span>
         </button>
 
-        {/* Right: controls + window controls */}
-        <div className="flex items-center gap-1.5 ml-auto flex-shrink-0 titlebar-no-drag">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            className={iconButtonClass(!sidebarCollapsed)}
-            aria-pressed={!sidebarCollapsed}
-            aria-label="Toggle the sidebar"
-            title="Sidebar (⌘B)"
-          >
-            <PanelLeft className="w-4 h-4" aria-hidden="true" />
-          </button>
+        <div className="mx-1 h-4 w-px flex-shrink-0 bg-border" aria-hidden="true" />
 
+        {/* Right: global utilities + window controls */}
+        <div className="flex items-center gap-0.5 flex-shrink-0 titlebar-no-drag">
           <button
             type="button"
             onClick={() => setShowNotes(!showNotes)}
@@ -373,7 +522,7 @@ export function Layout({ children }: LayoutProps) {
             aria-label="Quick notes"
             title="Quick notes"
           >
-            <StickyNote className="w-4 h-4" aria-hidden="true" />
+            <StickyNote className={SHELL_ICON} aria-hidden="true" />
           </button>
 
           <button
@@ -382,24 +531,50 @@ export function Layout({ children }: LayoutProps) {
             className={iconButtonClass(showAiReviewCenter)}
             aria-pressed={showAiReviewCenter}
             aria-label="AI Review Center"
-            aria-keyshortcuts="Meta+Shift+A Control+Shift+A"
-            title="AI Review Center (⌘⇧A)"
+            aria-keyshortcuts={reviewShortcut.aria}
+            title={`AI Review Center (${reviewShortcut.label})`}
           >
-            <BrainCircuit className="w-4 h-4" aria-hidden="true" />
+            <BrainCircuit className={SHELL_ICON} aria-hidden="true" />
           </button>
+
+          <button
+            type="button"
+            onClick={shelfManager.open}
+            disabled={!shelfWorkingCopyPath}
+            className={iconButtonClass(shelfManager.isOpen)}
+            aria-pressed={shelfManager.isOpen}
+            aria-label="Shelf manager"
+            title={shelfWorkingCopyPath ? 'Shelf manager' : 'Shelf manager — open a working copy first'}
+          >
+            <Archive className={SHELL_ICON} aria-hidden="true" />
+          </button>
+
+          <QuickActionsMenuButton workingCopyPath={workingCopyPath} />
+
+          <div className="relative">
+            <NotificationCenterBell
+              isOpen={notificationPanelOpen}
+              onToggle={() => setNotificationPanelOpen((previous) => !previous)}
+              buttonRef={notificationBellRef}
+            />
+            {notificationPanelOpen && (
+              <NotificationCenterPanel
+                anchorRef={notificationBellRef}
+                onClose={() => setNotificationPanelOpen(false)}
+              />
+            )}
+          </div>
 
           <Suspense
             fallback={
-              <div className={isWindows ? 'h-8 w-[238px]' : 'h-8 w-[102px]'} aria-hidden="true" />
+              <div className={isWindows ? 'h-8 w-[160px]' : 'h-8 w-8'} aria-hidden="true" />
             }
           >
             <TitlebarControls
               isWindows={isWindows}
               isMaximized={isMaximized}
               isDarkTheme={isDarkTheme}
-              accountName={accountName}
               onToggleTheme={handleToggleTheme}
-              onOpenSettings={openSettings}
               onMinimize={handleMinimize}
               onMaximize={() => void handleMaximize()}
               onClose={handleClose}
@@ -407,6 +582,43 @@ export function Layout({ children }: LayoutProps) {
           </Suspense>
         </div>
       </header>
+
+      {/* Working-copy tabs (#83) — only once there is more than the sidebar's
+          single active working copy to switch between. */}
+      {tabSession.tabs.length > 0 && (
+      <TabBar
+        tabs={tabSession.tabs}
+        activeTabId={tabSession.activeTabId}
+        recentRepositories={recentRepositories}
+        onActivate={handleActivateTab}
+        onClose={handleCloseTab}
+        onCloseOthers={handleCloseOtherTabs}
+        onOpenWorkingCopy={(path) => void handleOpenWorkingCopy(path)}
+      />
+      )}
+
+      {showRestoreCta && (
+        <div className="flex h-9 flex-shrink-0 items-center gap-2 border-b border-border bg-bg-secondary px-3 text-12.5">
+          <span className="text-text">
+            Reopen your last session ({restorePlan.session.tabs.length} tab
+            {restorePlan.session.tabs.length === 1 ? '' : 's'})?
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleRestoreSession}
+          >
+            Restore session
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setRestoreCtaDismissed(true)}
+          >
+            Not now
+          </button>
+        </div>
+      )}
 
       <Suspense fallback={null}>
         <UpdateBanner />
@@ -488,6 +700,32 @@ export function Layout({ children }: LayoutProps) {
           <AiReviewCenter
             workingCopyPath={workingCopyPath}
             onClose={() => setShowAiReviewCenter(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Shell-level surfaces: long-op notifications, toasts, folder drag &
+          drop, quick actions at the pointer, the shelf manager (HANDOFF 1) and
+          the globally mounted DiffWizard (HANDOFF 2). */}
+      <OperationNotifications />
+      <ToastStack />
+      <FolderDropZone onOpenWorkingCopy={handleOpenWorkingCopy} />
+      {shelfManager.isOpen && shelfWorkingCopyPath && (
+        <Suspense fallback={null}>
+          <ShelfManagerDialog
+            isOpen={shelfManager.isOpen}
+            onClose={shelfManager.close}
+            workingCopyPath={shelfWorkingCopyPath}
+          />
+        </Suspense>
+      )}
+      {diffWizard.isOpen && (
+        <Suspense fallback={null}>
+          <DiffWizard
+            isOpen={diffWizard.isOpen}
+            onClose={diffWizard.close}
+            defaultLeft={diffWizard.request?.left ?? null}
+            defaultRight={diffWizard.request?.right ?? null}
           />
         </Suspense>
       )}

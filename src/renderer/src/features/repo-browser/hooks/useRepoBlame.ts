@@ -11,6 +11,7 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SvnBlameLine } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 
 import type { BlameLine } from '../types';
 import {
@@ -63,7 +64,12 @@ export function useRepoBlame(url: string, options: UseRepoBlameOptions = {}): Us
   const query = useQuery({
     queryKey: repoBlameQueryKey(url, startRevision, endRevision, credentials),
     queryFn: ({ signal }) =>
-      window.api.svn.blame(url, startRevision ?? undefined, endRevision ?? undefined, { signal }),
+      window.api.svn.blame(
+        url,
+        startRevision ?? undefined,
+        endRevision ?? undefined,
+        svnReadCancellation(signal)
+      ),
     enabled: enabled && url.length > 0,
     staleTime: REPO_BROWSER_HISTORY_STALE_TIME_MS,
     gcTime: REPO_BROWSER_GC_TIME_MS,

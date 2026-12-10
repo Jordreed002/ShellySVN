@@ -2,9 +2,9 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { verifySvnVersion } from './verify-svn-binary-version.mjs';
 
 const MIN_BINARY_SIZE_BYTES = 1024;
-const EXPECTED_SVN_SERIES = '1.14';
 
 const PLATFORM_TARGETS = {
   'win32-x64': {
@@ -74,15 +74,6 @@ function verifyExecutable(filePath, args, label) {
   return [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
 }
 
-function verifySvnVersion(output, label) {
-  const version = output.split(/\r?\n/, 1)[0]?.trim() ?? '';
-  if (!new RegExp(`^${EXPECTED_SVN_SERIES.replace('.', '\\.')}\\.\\d+$`).test(version)) {
-    throw new Error(
-      `${label} reported ${version || 'no version'}; expected SVN ${EXPECTED_SVN_SERIES}.x.`
-    );
-  }
-}
-
 const failures = [];
 
 for (const target of selectedTargets()) {
@@ -101,7 +92,7 @@ for (const target of selectedTargets()) {
     verifyFile(svnPath, `${target} SVN client`);
     verifyExecutable(enginePath, ['--version'], `${target} logic engine`);
     const svnVersion = verifyExecutable(svnPath, ['--version', '--quiet'], `${target} SVN client`);
-    verifySvnVersion(svnVersion, `${target} SVN client`);
+    verifySvnVersion(svnVersion, target);
     console.log(`Verified packaged binaries for ${target}`);
   } catch (error) {
     failures.push(error instanceof Error ? error.message : String(error));

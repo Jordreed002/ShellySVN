@@ -1,4 +1,15 @@
+import { useMemo } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useLocalStatusSnapshot } from '@renderer/hooks/useLocalStatusSnapshot';
+import { statusSnapshotToDeepStatus } from '@renderer/features/files/fileStatus';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS } from '@renderer/lib/queryTimeout';
+import {
+  fsGetDeepStatus,
+  fsGetDirectoryMetadata,
+  fsGetStatus,
+  fsListDirectory,
+  svnChildCommits,
+} from '@renderer/lib/queryKeys';
 
 export const FILE_CACHE_TIME = 5 * 60 * 1000;
 export const STATUS_STALE_TIME = 30 * 1000;
@@ -9,10 +20,11 @@ export function useFileExplorerDirectoryData(path: string) {
   const {
     data: rawFiles,
     isLoading: isLoadingFiles,
+    isPlaceholderData: isListingFromPreviousPath,
     error,
     refetch,
   } = useQuery({
-    queryKey: ['fs:listDirectory', path],
+    queryKey: fsListDirectory(path),
     queryFn: () => window.api.fs.listDirectory(path),
     enabled: !!path,
     staleTime: FILE_CACHE_TIME,
@@ -28,37 +40,56 @@ export function useFileExplorerDirectoryData(path: string) {
   const {
     data: directoryMetadata,
     error: metadataError,
-    isFetching: isLoadingStatus,
-    isPlaceholderData: isMetadataFromPreviousPath,
+    isFetching: isLoadingMetadata,
+    refetch: refetchMetadata,
   } = useQuery({
-    queryKey: ['fs:getDirectoryMetadata', path, Boolean(rawFiles?.length)],
+    queryKey: fsGetDirectoryMetadata(path, Boolean(rawFiles?.length)),
     queryFn: () => window.api.fs.getDirectoryMetadata(path, Boolean(rawFiles?.length)),
-    enabled: !!path && path !== 'DRIVES://' && !!rawFiles,
+    enabled: !!path && path !== 'DRIVES://' && !!rawFiles && !isListingFromPreviousPath && !error,
     staleTime: STATUS_STALE_TIME,
     retry: false,
-    // Prevents isVersioned (and the version-control toolbar) from flickering
-    // off/on while the new folder's metadata is fetched.
-    placeholderData: keepPreviousData,
   });
 
-  // While the placeholder is showing, `isVersioned` describes the folder the
-  // user just left. Reads that only make sense inside a checkout have to wait
-  // for this folder's own answer, or navigating into an unversioned folder
-  // fires them against a path Subversion will reject with E155007.
-  const isKnownVersioned = directoryMetadata?.isVersioned === true && !isMetadataFromPreviousPath;
+  const isKnownVersioned = directoryMetadata?.isVersioned === true;
+  const {
+    data: statusData,
+    error: shallowStatusError,
+    isFetching: isLoadingShallowStatus,
+    refetch: refetchShallowStatus,
+  } = useQuery({
+    queryKey: fsGetStatus(path),
+    queryFn: () => window.api.fs.getStatus(path),
+    enabled: isKnownVersioned,
+    staleTime: STATUS_STALE_TIME,
+    retry: false,
+  });
 
-  const { data: deepStatusData, isFetching: isLoadingDeep } = useQuery({
-    queryKey: ['fs:getDeepStatus', path],
+  const {
+    data: liveDeepStatus,
+    error: deepStatusError,
+    isFetching: isLoadingDeep,
+  } = useQuery({
+    queryKey: fsGetDeepStatus(path),
     queryFn: () => window.api.fs.getDeepStatus(path),
     enabled: !!path && path !== 'DRIVES://' && isKnownVersioned && !!rawFiles,
     staleTime: DEEP_STATUS_STALE_TIME,
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     refetchOnWindowFocus: false,
-    placeholderData: keepPreviousData,
+    retry: false,
   });
+  const statusSnapshot = useLocalStatusSnapshot(path, isKnownVersioned && !liveDeepStatus)?.data;
+  const cachedDeepStatus = useMemo(
+    () =>
+      isKnownVersioned && statusSnapshot && !liveDeepStatus
+        ? statusSnapshotToDeepStatus(statusSnapshot)
+        : undefined,
+    [isKnownVersioned, statusSnapshot, liveDeepStatus]
+  );
+  const deepStatusData = liveDeepStatus ?? cachedDeepStatus;
 
   // Last-commit info per immediate child (offline) for the last-activity column.
   const { data: childCommits } = useQuery({
-    queryKey: ['svn:childCommits', path],
+    queryKey: svnChildCommits(path),
     queryFn: () => window.api.svn.childCommits(path),
     enabled: !!path && path !== 'DRIVES://' && isKnownVersioned && !!rawFiles,
     staleTime: STATUS_STALE_TIME,
@@ -68,7 +99,6 @@ export function useFileExplorerDirectoryData(path: string) {
 
   const isVersioned = path === 'DRIVES://' ? false : directoryMetadata?.isVersioned;
   const parentPath = path === 'DRIVES://' ? null : directoryMetadata?.parentPath;
-  const statusData = directoryMetadata?.statusData;
   const svnInfo = directoryMetadata?.svnInfo;
   const workingCopyUpgradeStatus = directoryMetadata?.workingCopyUpgradeStatus;
   const workingCopyContext = directoryMetadata?.workingCopyContext;
@@ -78,17 +108,21 @@ export function useFileExplorerDirectoryData(path: string) {
   return {
     childCommits,
     deepStatusData,
+    deepStatusError,
     directoryMetadata,
     effectiveRepoRoot,
     effectiveUrl,
-    error: error ?? metadataError,
+    error,
     isLoadingDeep,
     isLoadingFiles,
-    isLoadingStatus,
+    isLoadingStatus: isLoadingMetadata || isLoadingShallowStatus,
+    isShowingCachedDeepStatus: Boolean(cachedDeepStatus),
     isVersioned,
     parentPath,
     rawFiles,
     refetch,
+    retrySvnDetails: metadataError ? refetchMetadata : refetchShallowStatus,
+    svnDetailsError: metadataError ?? (isKnownVersioned ? shallowStatusError : null),
     statusData,
     svnInfo,
     workingCopyContext,

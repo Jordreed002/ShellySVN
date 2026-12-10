@@ -93,12 +93,7 @@ describe('SVN Status XML Parser', () => {
 <status>
   <target path=".">
     <entry path="added.txt">
-      <wc-status item="added">
-        <commit revision="1235">
-          <author>alice</author>
-          <date>2024-01-15T10:30:00.000000Z</date>
-        </commit>
-      </wc-status>
+      <wc-status item="added" />
     </entry>
     <entry path="deleted.txt">
       <wc-status item="deleted">
@@ -122,7 +117,8 @@ describe('SVN Status XML Parser', () => {
       const result = parseSvnStatusXml(xml, '/test/path');
 
       expect(result.entries).toHaveLength(3);
-      expect(result.entries[0].status).toBe('A');
+      expect(result.entries[0]).toMatchObject({ path: 'added.txt', status: 'A' });
+      expect(result.entries[0].revision).toBeUndefined();
       expect(result.entries[1].status).toBe('D');
       expect(result.entries[2].status).toBe('M');
     });

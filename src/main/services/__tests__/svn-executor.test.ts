@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
@@ -9,6 +9,11 @@ const mockState = vi.hoisted(() => ({
   rm: vi.fn().mockResolvedValue(undefined),
   getSvnClientPath: vi.fn().mockReturnValue('custom-svn'),
   settingsReady: vi.fn().mockResolvedValue(undefined),
+  resolveSvnClientPath: vi.fn().mockImplementation(() =>
+    // Faithful to the real contract: the resolved executable is the
+    // configured client path (the manager validates it before returning).
+    Promise.resolve(mockState.getSvnClientPath())
+  ),
   getSvnExecutionContext: vi.fn().mockReturnValue({
     proxySettings: { enabled: false },
     connectionTimeout: 0,
@@ -20,6 +25,8 @@ const mockState = vi.hoisted(() => ({
   debugError: vi.fn(),
   authReady: vi.fn().mockResolvedValue(undefined),
   authFindForUrl: vi.fn(),
+  authGet: vi.fn(),
+  storeGet: vi.fn(),
   sslReady: vi.fn().mockResolvedValue(undefined),
   sslFindForUrl: vi.fn(),
   terminateProcessTree: vi.fn().mockResolvedValue(undefined),
@@ -50,6 +57,14 @@ vi.mock('child_process', () => ({
   spawn: mockState.spawn,
 }));
 
+// Per-WC routing (item #11): the resolver reads the renderer-persisted
+// override/profile stores through the main-side SimpleStore (mocked here; the
+// `.svn` admin-area probe is swapped via the module's test seam because
+// `node:fs` cannot be mocked wholesale in this jsdom suite).
+vi.mock('../../ipc/store', () => ({
+  getStore: vi.fn(async () => ({ get: mockState.storeGet })),
+}));
+
 vi.mock('fs/promises', () => ({
   default: {
     writeFile: mockState.writeFile,
@@ -66,6 +81,10 @@ vi.mock('../../settings-manager', () => ({
     ready: mockState.settingsReady,
     getSvnClientPath: mockState.getSvnClientPath,
     getSvnExecutionContext: mockState.getSvnExecutionContext,
+    // resolveSvnExecution awaits this before every spawn — without the stub,
+    // every runSvn-path test rejects and waitFor assertions grind to their
+    // timeouts (same stale-mock fix as app-shutdown-safety.test.ts).
+    resolveSvnClientPath: mockState.resolveSvnClientPath,
   }),
 }));
 
@@ -86,6 +105,7 @@ vi.mock('../../auth-cache', () => ({
   getAuthCache: () => ({
     ready: mockState.authReady,
     findForUrl: mockState.authFindForUrl,
+    get: mockState.authGet,
   }),
 }));
 
@@ -100,8 +120,29 @@ vi.mock('../../utils/process-tree', () => ({
   terminateProcessTree: mockState.terminateProcessTree,
 }));
 
-import { runSvn, runSvnMuccText, runSvnText } from '../svn-executor';
+import {
+  beginSvnNetworkSuspend,
+  endSvnNetworkSuspend,
+  runSvn,
+  runSvnMuccText,
+  runSvnText,
+  waitForSvnNetworkGate,
+} from '../svn-executor';
 import { buildSvnSshCommand } from '../svn-runner';
+import {
+  resetWcOperationContextForTests,
+  setSvnAdminAreaProbeForTests,
+  setWorkingCopyUrlLookup,
+} from '../wc-operation-context';
+import {
+  buildSvnDiskFullRecoveryHint,
+  extractSvnDiskFullDetails,
+  getSvnDiskFullOperationKind,
+  isSvnDiskFullText,
+  resolveSvnDiskFullTargetPath,
+  SVN_DISK_FULL_ERROR_CODE,
+  type SvnDiskFullError,
+} from '../svn-executor';
 
 async function startSvn(args: string[], options = {}) {
   const proc = createMockProcess();
@@ -134,6 +175,18 @@ async function startSvnMucc(args: string[], options = {}) {
 }
 
 describe('svn-executor', () => {
+  it('cancels a wait for the network gate without waiting for resume', async () => {
+    beginSvnNetworkSuspend();
+    try {
+      const controller = new AbortController();
+      const waiting = waitForSvnNetworkGate(controller.signal);
+      controller.abort();
+      await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockState.spawn).not.toHaveBeenCalled();
+    } finally {
+      endSvnNetworkSuspend();
+    }
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
@@ -147,6 +200,9 @@ describe('svn-executor', () => {
     });
     mockState.authReady.mockResolvedValue(undefined);
     mockState.authFindForUrl.mockReturnValue(null);
+    mockState.authGet.mockReturnValue(null);
+    mockState.storeGet.mockResolvedValue(undefined);
+    resetWcOperationContextForTests();
     mockState.sslReady.mockResolvedValue(undefined);
     mockState.sslFindForUrl.mockReturnValue(null);
   });
@@ -164,6 +220,16 @@ describe('svn-executor', () => {
       expect.objectContaining({ windowsHide: true })
     );
     expect(mockState.debugLog.mock.calls.join('\n')).not.toContain('secret-value');
+  });
+
+  it('reports a cancelled repository command without starting SVN', async () => {
+    const signal = AbortSignal.abort();
+
+    await expect(runSvn(['log', 'https://example.com/svn/repo'], { signal })).rejects.toMatchObject({
+      message: 'SVN operation cancelled',
+      commandError: { category: 'cancelled', command: 'log' },
+    });
+    expect(mockState.spawn).not.toHaveBeenCalled();
   });
 
   it('closes svn stdin even without credentials so a non-interactive command cannot block', async () => {
@@ -342,7 +408,10 @@ describe('svn-executor', () => {
     await expect(promise).rejects.toThrow('client certificate load failed');
     expect(mockState.spawn).toHaveBeenCalledWith(
       'custom-svn',
-      expect.arrayContaining(['--certificate', 'C:\\certs\\client.p12']),
+      expect.arrayContaining([
+        '--config-option',
+        'servers:global:ssl-client-cert-file=C:\\certs\\client.p12',
+      ]),
       expect.any(Object)
     );
   });
@@ -420,7 +489,11 @@ describe('svn-executor', () => {
       expect.arrayContaining(['--username', 'alice', '--password-from-stdin'])
     );
     expect(spawnedArgs).not.toContain('--password');
-    expect(proc.stdin.write).toHaveBeenCalledWith('secret\n');
+    // Windows svn keeps a bare-LF terminator inside the password; CRLF is
+    // stripped (see svn-runner). POSIX expects the bare LF.
+    expect(proc.stdin.write).toHaveBeenCalledWith(
+      `secret${process.platform === 'win32' ? '\r\n' : '\n'}`
+    );
   });
 
   it('applies cached SSL trust to URL-based SVN commands', async () => {
@@ -555,7 +628,9 @@ describe('svn-executor', () => {
       expect.arrayContaining(['--username', 'explicit', '--password-from-stdin'])
     );
     expect(spawnedArgs).not.toContain('--password');
-    expect(proc.stdin.write).toHaveBeenCalledWith('explicit-pass\n');
+    expect(proc.stdin.write).toHaveBeenCalledWith(
+      `explicit-pass${process.platform === 'win32' ? '\r\n' : '\n'}`
+    );
   });
 
   it('inserts generated auth and trust options before the target separator', async () => {
@@ -581,11 +656,13 @@ describe('svn-executor', () => {
       '--trust-server-cert-failures',
       '--username',
       '--password-from-stdin',
-      '--certificate',
+      '--config-option',
     ]) {
       expect(spawnedArgs.indexOf(option)).toBeGreaterThanOrEqual(0);
       expect(spawnedArgs.indexOf(option)).toBeLessThan(separatorIndex);
     }
+    expect(spawnedArgs).toContain('servers:global:ssl-client-cert-file=C:\\certs\\client.p12');
+    expect(spawnedArgs).not.toContain('--certificate');
     expect(spawnedArgs.slice(separatorIndex)).toEqual(['--', url]);
   });
 
@@ -614,6 +691,20 @@ describe('svn-executor', () => {
 
     await assertion;
     expect(mockState.terminateProcessTree).toHaveBeenCalledWith(proc);
+  });
+
+  it('allows a progressing mutation to outlast the configured timeout', async () => {
+    vi.useFakeTimers();
+    mockState.getSvnExecutionContext.mockReturnValue({ connectionTimeout: 2 });
+    const { proc, promise } = await startSvn(['checkout']);
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    proc.stdout.emit('data', Buffer.from('A    file.txt\n'));
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(mockState.terminateProcessTree).not.toHaveBeenCalled();
+    proc.emit('close', 0);
+    await expect(promise).resolves.toContain('file.txt');
   });
 
   it('caps stored stdout while still streaming full chunks to callbacks', async () => {
@@ -647,6 +738,395 @@ describe('svn-executor', () => {
     await expect(promise).resolves.toMatchObject({
       stderr: 'abc',
       stderrTruncated: true,
+    });
+  });
+
+  describe('per-working-copy proxy/credential routing (#90 / item #11)', () => {
+    const WC_ROOT = resolve('/wc');
+    const WC_PROXY = {
+      enabled: true,
+      host: 'wc-proxy.example.com',
+      port: 3128,
+      username: '',
+      password: '',
+      bypassForLocal: true,
+    };
+
+    /** Point the cwd walk at one simulated working-copy root. */
+    function simulateWorkingCopy() {
+      setSvnAdminAreaProbeForTests((candidate: string) => candidate === join(WC_ROOT, '.svn'));
+    }
+
+    function seedOverrideStore(overrides: Record<string, unknown>) {
+      mockState.storeGet.mockImplementation(async (key: string) =>
+        key === 'shellysvn:wc-overrides:v1' ? { version: 1, overrides } : undefined
+      );
+    }
+
+    function writtenServerConfig(): string {
+      return mockState.writeFile.mock.calls.map((call) => String(call[1] ?? '')).join('\n');
+    }
+
+    it('routes a working-copy override proxy from the command cwd', async () => {
+      simulateWorkingCopy();
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          proxy: WC_PROXY,
+        },
+      });
+
+      const { proc, promise } = await startSvn(['info', '--xml'], { cwd: WC_ROOT });
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      expect(writtenServerConfig()).toContain('http-proxy-host = wc-proxy.example.com');
+    });
+
+    it('prefers the working-copy proxy over the enabled global proxy', async () => {
+      simulateWorkingCopy();
+      mockState.getSvnExecutionContext.mockReturnValue({
+        proxySettings: {
+          enabled: true,
+          host: 'global-proxy.example.com',
+          port: 8080,
+          username: '',
+          password: '',
+          bypassForLocal: true,
+        },
+        connectionTimeout: 0,
+        sslVerify: true,
+        clientCertificatePath: '',
+      });
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          proxy: WC_PROXY,
+        },
+      });
+
+      const { proc, promise } = await startSvn(['update'], { cwd: join(WC_ROOT, 'trunk') });
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      const config = writtenServerConfig();
+      expect(config).toContain('http-proxy-host = wc-proxy.example.com');
+      expect(config).not.toContain('global-proxy.example.com');
+    });
+
+    it('lets a disabled override proxy switch the proxy off against an enabled global proxy', async () => {
+      simulateWorkingCopy();
+      mockState.getSvnExecutionContext.mockReturnValue({
+        proxySettings: {
+          enabled: true,
+          host: 'global-proxy.example.com',
+          port: 8080,
+          username: '',
+          password: '',
+          bypassForLocal: true,
+        },
+        connectionTimeout: 0,
+        sslVerify: true,
+        clientCertificatePath: '',
+      });
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          proxy: { ...WC_PROXY, enabled: false },
+        },
+      });
+
+      const { proc, promise } = await startSvn(['info'], { cwd: WC_ROOT });
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      expect(writtenServerConfig()).not.toContain('http-proxy-host');
+    });
+
+    it('matches connection profiles by repository URL for repo-browser commands', async () => {
+      mockState.storeGet.mockImplementation(async (key: string) =>
+        key === 'shellysvn:connection-profiles:v1'
+          ? {
+              version: 1,
+              profiles: [
+                {
+                  id: 'p1',
+                  name: 'Acme',
+                  repoUrlPattern: 'https://svn.acme.com/*',
+                  proxy: {
+                    enabled: true,
+                    host: 'profile-proxy.example.com',
+                    port: 8888,
+                    username: '',
+                    password: '',
+                    bypassForLocal: true,
+                  },
+                },
+              ],
+            }
+          : undefined
+      );
+
+      const { proc, promise } = await startSvn(['list', '--xml', 'https://svn.acme.com/trunk']);
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      expect(writtenServerConfig()).toContain('http-proxy-host = profile-proxy.example.com');
+    });
+
+    it('keeps an explicit per-call operation context ahead of the working-copy override', async () => {
+      simulateWorkingCopy();
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          proxy: WC_PROXY,
+        },
+      });
+
+      const { proc, promise } = await startSvn(['info'], {
+        cwd: WC_ROOT,
+        operationContext: {
+          proxySettings: {
+            enabled: true,
+            host: 'explicit-proxy.example.com',
+            port: 9999,
+            username: '',
+            password: '',
+            bypassForLocal: true,
+          },
+        },
+      });
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      const config = writtenServerConfig();
+      expect(config).toContain('http-proxy-host = explicit-proxy.example.com');
+      expect(config).not.toContain('wc-proxy.example.com');
+    });
+
+    it('applies the override credential realm ahead of URL-cached credentials', async () => {
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          credentialsProfileId: 'https://svn.acme.com/repo',
+        },
+      });
+      // A repository-URL command resolves the working copy through the
+      // monitor's URL registry (registered in ipc/monitor.ts).
+      setWorkingCopyUrlLookup(() => [{ path: WC_ROOT, url: 'https://svn.acme.com/repo' }]);
+      mockState.authGet.mockReturnValue({ username: 'bob', password: 'hunter2' });
+      mockState.authFindForUrl.mockReturnValue({
+        realm: 'https://svn.acme.com/repo',
+        username: 'alice',
+        password: 'cached-pass',
+      });
+
+      const { proc, promise } = await startSvn(['list', '--xml', 'https://svn.acme.com/repo/trunk']);
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      expect(mockState.authGet).toHaveBeenCalledWith('https://svn.acme.com/repo');
+      expect(mockState.authFindForUrl).not.toHaveBeenCalled();
+      expect(mockState.spawn.mock.calls.at(-1)?.[1]).toEqual(
+        expect.arrayContaining(['--username', 'bob', '--password-from-stdin'])
+      );
+      expect(proc.stdin.write).toHaveBeenCalledWith(
+        `hunter2${process.platform === 'win32' ? '\r\n' : '\n'}`
+      );
+    });
+
+    it('still uses URL-cached credentials when the realm has no saved credential', async () => {
+      seedOverrideStore({
+        [WC_ROOT]: {
+          version: 1,
+          workingCopyPath: WC_ROOT,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          credentialsProfileId: 'https://svn.acme.com/repo',
+        },
+      });
+      setWorkingCopyUrlLookup(() => [{ path: WC_ROOT, url: 'https://svn.acme.com/repo' }]);
+      mockState.authGet.mockReturnValue(null);
+      mockState.authFindForUrl.mockReturnValue({
+        realm: 'https://svn.acme.com/repo',
+        username: 'alice',
+        password: 'cached-pass',
+      });
+
+      const { proc, promise } = await startSvn(['list', '--xml', 'https://svn.acme.com/repo/trunk']);
+      proc.emit('close', 0);
+      await expect(promise).resolves.toBe('');
+
+      expect(mockState.spawn.mock.calls.at(-1)?.[1]).toEqual(
+        expect.arrayContaining(['--username', 'alice', '--password-from-stdin'])
+      );
+    });
+  });
+
+  describe('disk-full classification (item #30)', () => {
+    it.each([
+      "svn: E720164: Can't write to file '/wc/x': No space left on device",
+      'svn: E175002: PROPFIND failed: disk full',
+      'There is not enough space on the disk.',
+      'write error: file system full',
+      "svn: E700028: Can't write to file",
+      'svn: E700112: write failed',
+      'write failed: ENOSPC',
+    ])('recognizes disk-full message %j', (message) => {
+      expect(isSvnDiskFullText(message)).toBe(true);
+    });
+
+    it.each([
+      'svn: E175002: connection refused',
+      'svn: E155007: not a working copy',
+      'SVN operation cancelled',
+      'not enough entropy in the pool',
+      'no spare capacity',
+    ])('does not misclassify %j', (message) => {
+      expect(isSvnDiskFullText(message)).toBe(false);
+    });
+
+    it('maps argv to the operation kind and the local target path', () => {
+      expect(
+        getSvnDiskFullOperationKind(['checkout', '--non-interactive', 'https://x/repo', '/tmp/wc'])
+      ).toBe('checkout');
+      expect(getSvnDiskFullOperationKind(['co', 'https://x/repo', '/tmp/wc'])).toBe('checkout');
+      expect(
+        getSvnDiskFullOperationKind(['export', '-r', '5', 'https://x/repo', 'C:\\exports\\r'])
+      ).toBe('export');
+      expect(getSvnDiskFullOperationKind(['up'])).toBe('update');
+      expect(getSvnDiskFullOperationKind(['status'])).toBeNull();
+
+      expect(
+        resolveSvnDiskFullTargetPath([
+          'checkout',
+          '--non-interactive',
+          '--depth',
+          'infinity',
+          'https://x/repo',
+          '/tmp/wc',
+        ])
+      ).toBe('/tmp/wc');
+      expect(resolveSvnDiskFullTargetPath(['export', '-r', '123', 'https://x/repo'])).toBeNull();
+      expect(resolveSvnDiskFullTargetPath(['update', '-r', '5'])).toBeNull();
+      expect(resolveSvnDiskFullTargetPath(['update'], '/tmp/wc')).toBe('/tmp/wc');
+      // Relative update targets resolve against the command cwd.
+      expect(resolveSvnDiskFullTargetPath(['update', 'src/module'], '/tmp/wc')).toBe(
+        join('/tmp/wc', 'src/module')
+      );
+      // Windows drive-letter targets survive POSIX hosts untouched.
+      expect(
+        resolveSvnDiskFullTargetPath(['export', 'https://x/repo', 'C:\\exports\\repo'], '/tmp')
+      ).toBe('C:\\exports\\repo');
+    });
+
+    it('wraps a disk-full checkout failure in the typed, actionable error', async () => {
+      const { proc, promise } = await startSvnResult([
+        'checkout',
+        '--non-interactive',
+        'https://svn.example.com/repo',
+        '/tmp/wc',
+      ]);
+
+      proc.stderr.emit(
+        'data',
+        Buffer.from("svn: E720164: Can't write to file '/tmp/wc/f': No space left on device")
+      );
+      proc.emit('close', 1);
+
+      const error = (await promise.then(
+        () => null,
+        (reason: SvnDiskFullError) => reason
+      )) as SvnDiskFullError;
+      expect(error).not.toBeNull();
+      expect(error.name).toBe('SvnDiskFullError');
+      expect(error.code).toBe(SVN_DISK_FULL_ERROR_CODE);
+      expect(error.message).toContain('No space left on device');
+      expect(error.diskFull).toEqual({
+        operationKind: 'checkout',
+        targetPath: '/tmp/wc',
+        recoveryHint: expect.stringContaining('/tmp/wc'),
+      });
+      expect(error.diskFull?.recoveryHint).toContain('Free up space');
+      expect(error.diskFull?.recoveryHint).toContain('retry');
+    });
+
+    it('reports the cwd as the update target when the argv has no positional', async () => {
+      const { proc, promise } = await startSvnResult(['update'], { cwd: '/tmp/wc' });
+
+      proc.stderr.emit('data', Buffer.from('svn: E175002: disk full during update'));
+      proc.emit('close', 1);
+
+      const error = (await promise.then(
+        () => null,
+        (reason: SvnDiskFullError) => reason
+      )) as SvnDiskFullError;
+      expect(error.diskFull).toMatchObject({ operationKind: 'update', targetPath: '/tmp/wc' });
+      expect(error.diskFull?.recoveryHint).toContain('Run cleanup on the working copy first');
+    });
+
+    it('leaves non-disk-full failures untouched', async () => {
+      const { proc, promise } = await startSvnResult(['checkout', 'https://x/repo', '/tmp/wc']);
+
+      proc.stderr.emit('data', Buffer.from('svn: E175002: connection refused'));
+      proc.emit('close', 1);
+
+      const error = (await promise.then(
+        () => null,
+        (reason: unknown) => reason
+      )) as { code?: string; diskFull?: unknown };
+      expect(error.message).toContain('connection refused');
+      expect(error.code).not.toBe(SVN_DISK_FULL_ERROR_CODE);
+      expect(error.diskFull).toBeUndefined();
+    });
+
+    it('classifies a raw Node ENOSPC spawn error as disk-full', async () => {
+      const { proc, promise } = await startSvnResult(['export', 'https://x/repo', '/tmp/wc']);
+
+      proc.emit('error', Object.assign(new Error('spawn ENOSPC'), { code: 'ENOSPC' }));
+
+      const error = (await promise.then(
+        () => null,
+        (reason: SvnDiskFullError) => reason
+      )) as SvnDiskFullError;
+      expect(error.code).toBe(SVN_DISK_FULL_ERROR_CODE);
+      expect(error.diskFull).toMatchObject({ operationKind: 'export', targetPath: '/tmp/wc' });
+    });
+
+    it('extracts details from wrapped and raw errors alike', () => {
+      const wrapped = Object.assign(new Error('disk full'), {
+        name: 'SvnDiskFullError',
+        code: SVN_DISK_FULL_ERROR_CODE,
+        diskFull: {
+          operationKind: 'checkout' as const,
+          targetPath: '/tmp/wc',
+          recoveryHint: buildSvnDiskFullRecoveryHint('checkout', '/tmp/wc'),
+        },
+      });
+      expect(extractSvnDiskFullDetails(wrapped)).toMatchObject({
+        operationKind: 'checkout',
+        targetPath: '/tmp/wc',
+      });
+
+      expect(
+        extractSvnDiskFullDetails(Object.assign(new Error('write failed'), { code: 'ENOSPC' }))
+      ).toMatchObject({ operationKind: null, targetPath: null });
+
+      // A diskFull payload without the marker code is not trusted.
+      expect(
+        extractSvnDiskFullDetails({ diskFull: { operationKind: 'update', targetPath: '/x' } })
+      ).toBeNull();
+      expect(extractSvnDiskFullDetails(new Error('connection refused'))).toBeNull();
+      expect(extractSvnDiskFullDetails(undefined)).toBeNull();
     });
   });
 });

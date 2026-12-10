@@ -7,11 +7,19 @@ import type {
   SvnPropertyGetOptions,
   SvnPropertyListResult,
   SvnPropertyValueResult,
+  SvnRepoLayout,
+  SvnRepoLayoutDir,
+  SvnRepoLayoutKind,
+  SvnShelveDiffAgainst,
+  SvnShelveDiffResult,
   SvnShelveListResult,
 } from '@shared/types';
 import { existsSync } from 'fs';
-import { join } from 'path';
-import { parseSvnExternals, parseSvnListXml } from '../svn/parsers';
+import { mkdir, writeFile } from 'fs/promises';
+import { join, resolve } from 'path';
+import { parseSvnExternals, parseSvnInfoXml } from '../svn/parsers';
+import { DEFAULT_READ_WORKER_TIMEOUT_MS, getSharedWorkerPool } from '../workers/WorkerPool';
+export { parseRepositoryListing } from '../svn/list-parser';
 import {
   parseSvnPropertiesXml,
   parseSvnShelvesXml,
@@ -19,8 +27,11 @@ import {
 } from '../utils/svn-xml';
 import { debug } from '../utils/debug';
 import { getSvnReadError } from '../utils/svn-errors';
-import { validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import { requireSvnRevision, SvnRevisionError } from '../utils/svn-revision';
+import { runWithSvnTargets, validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import { joinRepoUrl, normalizeRepoUrl } from '../utils/svn-url';
 import { runSvnMuccText, runSvnText } from './svn-executor';
+import { isNativeShelvingSupported } from './svn-capabilities';
 import { getNetworkOptionsForWorkingCopyPath } from './svn-network-context';
 
 const SHELVING_UNSUPPORTED_MESSAGE =
@@ -62,11 +73,21 @@ function assertRelativeExternalPath(path: string): void {
   }
 }
 
-function getShelvingUnsupportedReason(error: unknown): string | null {
+/**
+ * Recognizes the different ways an SVN client reports missing shelving
+ * support. Some clients answer `svn help shelve` with an unknown-command
+ * error, and TortoiseSVN's CLI additionally validates options before it
+ * resolves the subcommand, so `shelve --list` there fails with
+ * `invalid option: --list` instead of anything naming the command — the
+ * caller's args disambiguate that case.
+ */
+function getShelvingUnsupportedReason(error: unknown, args: string[] = []): string | null {
   const message = error instanceof Error ? error.message : String(error || '');
-  return /unknown command/i.test(message) && /\b(?:shelve|unshelve)\b/i.test(message)
-    ? SHELVING_UNSUPPORTED_MESSAGE
-    : null;
+  const shelvingCommand = args[0] === 'shelve' || args[0] === 'unshelve';
+  const unknownCommand =
+    /unknown (?:command|subcommand)/i.test(message) && /\b(?:shelve|unshelve)\b/i.test(message);
+  const rejectedOption = shelvingCommand && /invalid option/i.test(message);
+  return unknownCommand || rejectedOption ? SHELVING_UNSUPPORTED_MESSAGE : null;
 }
 
 function isMissingPropertyError(error: unknown): boolean {
@@ -80,19 +101,146 @@ export async function listRepository(
   depth?: 'empty' | 'files' | 'immediates' | 'infinity',
   credentials?: { username: string; password: string }
 ): Promise<SvnListResult> {
+  // Canonicalize the listing root (IDN/IPv6 hosts, percent-encoded segments,
+  // trailing slashes) so children are joined onto a stable base and cache
+  // keys derived from `path` match across browsing sessions.
+  const rootUrl = normalizeRepoUrl(url);
   try {
     const args = ['list', '--xml', '--non-interactive'];
-    if (revision) args.push('-r', assertRevision(revision));
+    if (revision) args.push('-r', assertRevision(revision, 'list revision'));
     if (depth) args.push('--depth', depth);
-    const xml = await runSvnText(withSvnTargets(args, [url]), { credentials });
-    return parseSvnListXml(xml, url);
+    const xml = await runSvnText(withSvnTargets(args, [rootUrl]), { credentials });
+    // Parsing and child-URL construction can be CPU-heavy for recursive lists.
+    // Await the worker inside this try so failures retain the structured read error.
+    return await getSharedWorkerPool().run(
+      'svn:parseList',
+      { xml, rootUrl },
+      { priority: 'interactive', timeoutMs: DEFAULT_READ_WORKER_TIMEOUT_MS }
+    );
   } catch (error) {
     return {
-      path: url,
+      path: rootUrl,
       entries: [],
-      ...getSvnReadError(error, { command: 'list', target: url }),
+      ...getSvnReadError(error, { command: 'list', target: rootUrl }),
     };
   }
+}
+
+// ============================================
+// Repository layout detection (data-only; the renderer decides presentation)
+// ============================================
+//
+// The SvnRepoLayoutKind / SvnRepoLayoutDir / SvnRepoLayout shapes live in
+// @shared/types (the layout crosses IPC); re-exported here for compatibility
+// with existing main-process imports.
+
+export type { SvnRepoLayout, SvnRepoLayoutDir, SvnRepoLayoutKind } from '@shared/types';
+
+const LAYOUT_DIR_NAMES = new Set(['trunk', 'branches', 'tags']);
+
+/**
+ * Classify repository root entries into a layout description without
+ * assuming a trunk URL: 'standard' (trunk+branches+tags), 'trunk-only',
+ * 'custom' (any other shape, including empty folders), or 'empty' (r0
+ * repository — a root with no entries at youngest revision 0).
+ */
+export function classifyRepoLayout(
+  rootUrl: string,
+  entries: Array<{ name: string; kind: 'file' | 'dir' }>,
+  youngestRevision: number
+): Omit<SvnRepoLayout, 'error' | 'errorCode' | 'cancelled' | 'partial' | 'commandError'> {
+  const canonicalRoot = normalizeRepoUrl(rootUrl);
+  const empty = youngestRevision === 0 && entries.length === 0;
+
+  const layoutDirs = new Map<string, string>();
+  const customDirs: SvnRepoLayoutDir[] = [];
+  for (const entry of entries) {
+    const name = entry.name.replace(/\/+$/, '');
+    if (!name) continue;
+    const lowerName = name.toLowerCase();
+    if (entry.kind === 'dir' && LAYOUT_DIR_NAMES.has(lowerName) && !layoutDirs.has(lowerName)) {
+      layoutDirs.set(lowerName, joinRepoUrl(canonicalRoot, name));
+    } else {
+      customDirs.push({ name, url: joinRepoUrl(canonicalRoot, name), kind: entry.kind });
+    }
+  }
+
+  const kind: SvnRepoLayoutKind = empty
+    ? 'empty'
+    : layoutDirs.has('trunk') && layoutDirs.has('branches') && layoutDirs.has('tags')
+      ? 'standard'
+      : layoutDirs.has('trunk')
+        ? 'trunk-only'
+        : 'custom';
+
+  return {
+    kind,
+    rootUrl: canonicalRoot,
+    ...(layoutDirs.has('trunk') && { trunk: layoutDirs.get('trunk') }),
+    ...(layoutDirs.has('branches') && { branches: layoutDirs.get('branches') }),
+    ...(layoutDirs.has('tags') && { tags: layoutDirs.get('tags') }),
+    customDirs,
+    empty,
+    youngestRevision,
+  };
+}
+
+/**
+ * Detect the trunk/branches/tags layout of a repository root. Runs
+ * `svn info` (youngest revision; r0 repositories answer revision 0) and
+ * `svn list --depth immediates`, then returns structured layout data —
+ * never throws and never assumes a trunk URL for non-conventional layouts.
+ * When either command fails the result carries the structured error with
+ * `empty: false` (emptiness is only claimed from successful answers).
+ */
+export async function getRepositoryLayout(
+  url: string,
+  credentials?: { username: string; password: string }
+): Promise<SvnRepoLayout> {
+  const rootUrl = normalizeRepoUrl(url);
+  let youngestRevision = 0;
+  let infoFailure: ReturnType<typeof getSvnReadError> | null = null;
+  try {
+    const infoXml = await runSvnText(
+      withSvnTargets(['info', '--xml', '--non-interactive'], [rootUrl]),
+      { credentials }
+    );
+    const info = parseSvnInfoXml(infoXml);
+    if (info.parseError) throw new Error(info.parseError);
+    youngestRevision = info.revision;
+  } catch (error) {
+    infoFailure = getSvnReadError(error, { command: 'info', target: rootUrl });
+  }
+
+  const listing = await listRepository(rootUrl, undefined, 'immediates', credentials);
+  if (listing.error || listing.commandError) {
+    // The listing is the classification input; without it no layout (and no
+    // emptiness) can be claimed — report the structured failure as data.
+    return {
+      kind: 'custom',
+      rootUrl,
+      customDirs: [],
+      empty: false,
+      youngestRevision,
+      error: listing.error,
+      errorCode: listing.errorCode,
+      cancelled: listing.cancelled,
+      partial: listing.partial,
+      commandError: listing.commandError,
+    };
+  }
+  if (infoFailure?.error) {
+    const layout = classifyRepoLayout(rootUrl, listing.entries, youngestRevision);
+    return {
+      // An unknown youngest revision cannot prove an r0 repository.
+      ...(layout.empty ? { ...layout, kind: 'custom' as const, empty: false } : layout),
+      error: infoFailure.error,
+      errorCode: infoFailure.errorCode,
+      cancelled: infoFailure.cancelled,
+      commandError: infoFailure.commandError,
+    };
+  }
+  return classifyRepoLayout(rootUrl, listing.entries, youngestRevision);
 }
 
 export async function changelistAdd(
@@ -101,13 +249,13 @@ export async function changelistAdd(
 ): Promise<SvnMutationResult> {
   assertSafeName(changelist, 'Changelist name');
   validateSvnTargets(paths, 'Changelist target');
-  await runSvnText(withSvnTargets(['changelist', changelist], paths));
+  await runWithSvnTargets(['changelist', changelist], paths, runSvnText);
   return { success: true };
 }
 
 export async function changelistRemove(paths: string[]): Promise<SvnMutationResult> {
   validateSvnTargets(paths, 'Changelist target');
-  await runSvnText(withSvnTargets(['changelist', '--remove'], paths));
+  await runWithSvnTargets(['changelist', '--remove'], paths, runSvnText);
   return { success: true };
 }
 
@@ -149,7 +297,7 @@ export async function changelistDelete(name: string, path: string): Promise<SvnM
 
     if (filesToRemove.length > 0) {
       validateSvnTargets(filesToRemove, 'Changelist target');
-      await runSvnText(withSvnTargets(['changelist', '--remove'], filesToRemove));
+      await runWithSvnTargets(['changelist', '--remove'], filesToRemove, runSvnText);
     }
 
     return { success: true };
@@ -160,16 +308,18 @@ export async function changelistDelete(name: string, path: string): Promise<SvnM
 }
 
 export async function shelveList(path: string): Promise<SvnShelveListResult> {
+  const runPortable = async (): Promise<SvnShelveListResult> => {
+    const { portableShelfList } = await import('./svn-portable-shelves');
+    return portableShelfList(path);
+  };
+  const args = ['shelve', '--list', '--xml'];
+  // TortoiseSVN's CLI ships no shelving commands at all; probe before
+  // spawning so it goes straight to the portable-shelf store.
+  if (!(await isNativeShelvingSupported())) return runPortable();
   try {
-    const output = await runSvnText(withSvnTargets(['shelve', '--list', '--xml'], [path]));
-    return { shelves: parseSvnShelvesXml(output) };
+    return { shelves: parseSvnShelvesXml(await runSvnText(withSvnTargets(args, [path]))) };
   } catch (error) {
-    const unsupportedReason = getShelvingUnsupportedReason(error);
-    if (unsupportedReason) {
-      const { portableShelfList } = await import('./svn-portable-shelves');
-      return portableShelfList(path);
-    }
-
+    if (getShelvingUnsupportedReason(error, args)) return runPortable();
     return { shelves: [], ...getSvnReadError(error) };
   }
 }
@@ -181,17 +331,18 @@ export async function shelveSave(
 ): Promise<SvnMutationResult> {
   assertSafeName(name, 'Shelf name');
   validateSvnTargets([path], 'Shelf target');
+  const runPortable = async (): Promise<SvnMutationResult> => {
+    const { portableShelfSave } = await import('./svn-portable-shelves');
+    return portableShelfSave(name, path, message);
+  };
   const args = ['shelve', name];
   if (message) args.push('-m', message);
+  if (!(await isNativeShelvingSupported())) return runPortable();
   try {
     await runSvnText(withSvnTargets(args, [path]));
     return { success: true };
   } catch (error) {
-    const unsupported = getShelvingUnsupportedReason(error);
-    if (unsupported) {
-      const { portableShelfSave } = await import('./svn-portable-shelves');
-      return portableShelfSave(name, path, message);
-    }
+    if (getShelvingUnsupportedReason(error, args)) return runPortable();
     return metadataFailure(error);
   }
 }
@@ -199,15 +350,17 @@ export async function shelveSave(
 export async function shelveApply(name: string, path: string): Promise<SvnMutationResult> {
   assertSafeName(name, 'Shelf name');
   validateSvnTargets([path], 'Shelf target');
+  const runPortable = async (): Promise<SvnMutationResult> => {
+    const { portableShelfApply } = await import('./svn-portable-shelves');
+    return portableShelfApply(name, path);
+  };
+  const args = ['unshelve', name];
+  if (!(await isNativeShelvingSupported())) return runPortable();
   try {
-    await runSvnText(withSvnTargets(['unshelve', name], [path]));
+    await runSvnText(withSvnTargets(args, [path]));
     return { success: true };
   } catch (error) {
-    const unsupported = getShelvingUnsupportedReason(error);
-    if (unsupported) {
-      const { portableShelfApply } = await import('./svn-portable-shelves');
-      return portableShelfApply(name, path);
-    }
+    if (getShelvingUnsupportedReason(error, args)) return runPortable();
     return metadataFailure(error);
   }
 }
@@ -215,16 +368,148 @@ export async function shelveApply(name: string, path: string): Promise<SvnMutati
 export async function shelveDelete(name: string, path: string): Promise<SvnMutationResult> {
   assertSafeName(name, 'Shelf name');
   validateSvnTargets([path], 'Shelf target');
+  const runPortable = async (): Promise<SvnMutationResult> => {
+    const { portableShelfDelete } = await import('./svn-portable-shelves');
+    return portableShelfDelete(name, path);
+  };
+  const args = ['shelve', '--delete', name];
+  if (!(await isNativeShelvingSupported())) return runPortable();
   try {
-    await runSvnText(withSvnTargets(['shelve', '--delete', name], [path]));
+    await runSvnText(withSvnTargets(args, [path]));
     return { success: true };
   } catch (error) {
-    const unsupported = getShelvingUnsupportedReason(error);
-    if (unsupported) {
-      const { portableShelfDelete } = await import('./svn-portable-shelves');
-      return portableShelfDelete(name, path);
+    if (getShelvingUnsupportedReason(error, args)) return runPortable();
+    return metadataFailure(error);
+  }
+}
+
+export async function shelveRename(
+  name: string,
+  path: string,
+  newName: string
+): Promise<SvnMutationResult> {
+  assertSafeName(name, 'Shelf name');
+  assertSafeName(newName, 'New shelf name');
+  validateSvnTargets([path], 'Shelf target');
+  const runPortable = async (): Promise<SvnMutationResult> => {
+    const { portableShelfRename } = await import('./svn-portable-shelves');
+    return portableShelfRename(name, path, newName);
+  };
+  const args = ['shelve', '--rename', name, newName];
+  if (!(await isNativeShelvingSupported())) return runPortable();
+  try {
+    await runSvnText(withSvnTargets(args, [path]));
+    return { success: true };
+  } catch (error) {
+    if (getShelvingUnsupportedReason(error, args)) return runPortable();
+    return metadataFailure(error);
+  }
+}
+
+/**
+ * Show a shelf's changes as unified diff text. Native clients answer
+ * `svn diff --shelved=<name>`; the portable store returns its stored patch.
+ * `against` is recorded on the result — the shelved patch is anchored at the
+ * working copy's base revision, so 'HEAD' only requests the HEAD peg where the
+ * client accepts one and degrades to the base-anchored patch otherwise.
+ */
+export async function shelveDiff(
+  name: string,
+  path: string,
+  against: SvnShelveDiffAgainst = 'working-copy'
+): Promise<SvnShelveDiffResult> {
+  assertSafeName(name, 'Shelf name');
+  validateSvnTargets([path], 'Shelf target');
+  const runPortable = async (): Promise<SvnShelveDiffResult> => {
+    const { portableShelfReadPatch } = await import('./svn-portable-shelves');
+    try {
+      return { success: true, diff: await portableShelfReadPatch(name, path), against };
+    } catch (error) {
+      return { success: false, diff: '', against, ...getSvnReadError(error) };
+    }
+  };
+  if (!(await isNativeShelvingSupported())) return runPortable();
+  const args = ['diff', `--shelved=${name}`];
+  if (against === 'HEAD') args.push('-r', 'HEAD');
+  try {
+    return { success: true, diff: await runSvnText(withSvnTargets(args, [path])), against };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (
+      getShelvingUnsupportedReason(error, args) ||
+      /invalid option|unknown option/i.test(message)
+    ) {
+      return runPortable();
+    }
+    return { success: false, diff: '', against, ...getSvnReadError(error) };
+  }
+}
+
+/**
+ * Export a shelf as a portable bundle directory under `outputPath`:
+ * `<outputPath>/portable-shelf-<slug>/{metadata.json,changes.patch,files/}`.
+ * Portable shelves (which also carry captured unversioned files) export
+ * verbatim; native shelves export as a patch-based bundle of the same shape.
+ */
+export async function shelveExport(
+  name: string,
+  path: string,
+  outputPath: string
+): Promise<SvnMutationResult> {
+  assertSafeName(name, 'Shelf name');
+  validateSvnTargets([path, outputPath], 'Shelf export target');
+  const { portableShelfExists, portableShelfExport, shelfNameSlug } =
+    await import('./svn-portable-shelves');
+  if (await portableShelfExists(name, path)) {
+    try {
+      return await portableShelfExport(name, path, outputPath);
+    } catch (error) {
+      return metadataFailure(error);
+    }
+  }
+  if (!(await isNativeShelvingSupported())) {
+    return { success: false, error: `No shelf named "${name}" was found for this working copy.` };
+  }
+  try {
+    const patch = await runSvnText(withSvnTargets(['diff', `--shelved=${name}`], [path]));
+    const destination = join(outputPath, `portable-shelf-${shelfNameSlug(name)}`);
+    await mkdir(destination, { recursive: true });
+    await writeFile(
+      join(destination, 'metadata.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          name,
+          workingCopyPath: resolve(path),
+          createdAt: new Date().toISOString(),
+          files: [],
+        },
+        null,
+        2
+      ),
+      { mode: 0o600 }
+    );
+    await writeFile(join(destination, 'changes.patch'), patch, { mode: 0o600 });
+    return { success: true, output: destination };
+  } catch (error) {
+    if (getShelvingUnsupportedReason(error)) {
+      return { success: false, error: `No shelf named "${name}" was found for this working copy.` };
     }
     return metadataFailure(error);
+  }
+}
+
+/** Import a portable shelf bundle directory into a working copy's shelf store. */
+export async function shelveImport(
+  portableShelfPath: string,
+  targetWorkingCopyPath: string
+): Promise<SvnMutationResult> {
+  validateSvnTargets([portableShelfPath, targetWorkingCopyPath], 'Shelf import target');
+  const { portableShelfImport } = await import('./svn-portable-shelves');
+  try {
+    return await portableShelfImport(portableShelfPath, targetWorkingCopyPath);
+  } catch (error) {
+    return metadataFailure(error, 'The selected folder is not a valid portable shelf bundle.');
   }
 }
 
@@ -234,7 +519,9 @@ export async function proplist(
 ): Promise<SvnPropertyListResult> {
   try {
     const args = ['proplist', '--xml', '-v'];
-    if (options.revision) args.push('-r', assertRevision(options.revision));
+    if (options.revision) {
+      args.push('-r', assertRevision(options.revision, 'proplist revision'));
+    }
     if (options.depth) args.push('--depth', options.depth);
     if (options.showInherited) args.push('--show-inherited-props');
     const output = await runSvnText(withSvnTargets(args, [path]));
@@ -247,12 +534,20 @@ export async function proplist(
   }
 }
 
-function assertRevision(revision: string): string {
-  const normalized = revision.trim();
-  if (!/^(?:\d+|HEAD|BASE|COMMITTED|PREV|\{[^\r\n{}]+\})$/i.test(normalized)) {
-    throw new Error('Invalid SVN revision');
+/**
+ * Revision grammar lives in `utils/svn-revision` (single source of truth);
+ * this adapter only keeps the historical "Invalid SVN revision" error
+ * phrasing so the renderer-side validation classification is unchanged.
+ */
+function assertRevision(revision: string, field: string): string {
+  try {
+    return requireSvnRevision(revision, field);
+  } catch (error) {
+    if (error instanceof SvnRevisionError) {
+      throw new Error(`Invalid SVN revision: ${error.message}`);
+    }
+    throw error;
   }
-  return normalized;
 }
 
 export async function propget(
@@ -264,7 +559,9 @@ export async function propget(
     assertPropertyName(name);
     validateSvnTargets([target], 'Property target');
     const args = ['propget', name];
-    if (options.revision) args.push('-r', assertRevision(options.revision));
+    if (options.revision) {
+      args.push('-r', assertRevision(options.revision, 'propget revision'));
+    }
     if (options.depth) args.push('--depth', options.depth);
     if (options.showInherited) args.push('--show-inherited-props');
     return { value: await runSvnText(withSvnTargets(args, [target])) };
@@ -337,7 +634,10 @@ export async function revpropget(
     validateSvnTargets([target], 'Revision property target');
     return {
       value: await runSvnText(
-        withSvnTargets(['propget', '--revprop', '-r', assertRevision(revision), name], [target])
+        withSvnTargets(
+          ['propget', '--revprop', '-r', assertRevision(revision, 'revprop revision'), name],
+          [target]
+        )
       ),
     };
   } catch (error) {
@@ -356,7 +656,10 @@ export async function revpropset(
   assertPropertyName(name);
   validateSvnTargets([target], 'Revision property target');
   await runSvnText(
-    withSvnTargets(['propset', '--revprop', '-r', assertRevision(revision), name, value], [target])
+    withSvnTargets(
+      ['propset', '--revprop', '-r', assertRevision(revision, 'revprop revision'), name, value],
+      [target]
+    )
   );
   return { success: true };
 }
@@ -369,7 +672,10 @@ export async function revpropdel(
   assertPropertyName(name);
   validateSvnTargets([target], 'Revision property target');
   await runSvnText(
-    withSvnTargets(['propdel', '--revprop', '-r', assertRevision(revision), name], [target])
+    withSvnTargets(
+      ['propdel', '--revprop', '-r', assertRevision(revision, 'revprop revision'), name],
+      [target]
+    )
   );
   return { success: true };
 }

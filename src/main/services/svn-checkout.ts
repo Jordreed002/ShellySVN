@@ -1,13 +1,56 @@
 import type { IpcMainInvokeEvent } from 'electron';
 import type { CheckoutOptions, SvnExecutionContext, SvnOperationRevision } from '@shared/types';
-import { DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES, runSvn, runSvnText } from './svn-executor';
+import {
+  buildSvnDiskFullRecoveryHint,
+  DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES,
+  extractSvnDiskFullDetails,
+  runSvn,
+  runSvnText,
+  type RunSvnOptions,
+  type SvnDiskFullErrorDetails,
+} from './svn-executor';
 import { getSslTrustCache } from '../ssl-trust-cache';
+import { parseSvnInfoXml } from '../svn/parsers';
 import { debug } from '../utils/debug';
+import { requireSvnRevision } from '../utils/svn-revision';
+import { withSvnTargets } from '../utils/svn-targets';
 import { sendToRenderer } from '../utils/safe-renderer-send';
 
 const ALLOWED_SSL_FAILURES = ['unknown-ca', 'cn-mismatch', 'expired', 'not-yet-valid'] as const;
 
 const activeCheckouts = new Map<string, AbortController>();
+
+/**
+ * Disk-full failure shape for checkout results (backlog item #30): instead of a
+ * raw stderr dump the caller gets the actionable recovery hint plus the typed
+ * details (operation kind, destination, guidance) for the renderer to render.
+ */
+interface CheckoutFailure {
+  success: false;
+  revision: null;
+  output: string;
+  diskFull?: SvnDiskFullErrorDetails;
+}
+
+function toCheckoutFailure(error: unknown, destinationPath: string): CheckoutFailure {
+  const diskFull = extractSvnDiskFullDetails(error);
+  if (diskFull) {
+    // The checkout service knows the real destination; refine the executor's
+    // argv-derived details with it.
+    const details: SvnDiskFullErrorDetails = {
+      ...diskFull,
+      operationKind: 'checkout',
+      targetPath: destinationPath,
+      recoveryHint: buildSvnDiskFullRecoveryHint('checkout', destinationPath),
+    };
+    return { success: false, revision: null, output: details.recoveryHint, diskFull: details };
+  }
+  return {
+    success: false,
+    revision: null,
+    output: error instanceof Error ? error.message : 'Checkout failed',
+  };
+}
 
 function isHttpsRepositoryUrl(url: string): boolean {
   return /^https:\/\//i.test(url);
@@ -67,16 +110,33 @@ function buildCheckoutArgs(
 ): string[] {
   const args = ['checkout', '--non-interactive'];
 
-  if (revision) args.push('-r', revision);
+  if (revision) args.push('-r', requireSvnRevision(revision, 'checkout revision'));
   if (depth) args.push('--depth', depth);
 
-  args.push(url, path);
-  return args;
+  return withSvnTargets(args, [url, path]);
 }
 
-function parseSvnRevision(output: string): number | null {
-  const match = output.match(/(?:Checked out|Updated to|At) revision (\d+)\./);
-  return match ? parseInt(match[1], 10) : null;
+async function resolveSparseCheckoutRevision(
+  checkoutRevision: number | null,
+  options: RunSvnOptions
+): Promise<number> {
+  if (checkoutRevision !== null) return checkoutRevision;
+
+  // Localized or truncated checkout output may omit the revision summary.
+  // Read the new working copy's base revision without contacting the server.
+  const output = await runSvnText(withSvnTargets(['info', '--xml'], ['.']), options);
+  const info = parseSvnInfoXml(output);
+  if (info.url && Number.isSafeInteger(info.revision) && info.revision >= 0) {
+    return info.revision;
+  }
+  throw new Error('Could not determine the checkout revision for sparse expansion.');
+}
+
+function buildSparseUpdateArgs(path: string, revision: number): string[] {
+  return withSvnTargets(
+    ['update', '--parents', '--depth', 'infinity', '-r', String(revision)],
+    [path]
+  );
 }
 
 function normalizeUrlPath(pathname: string): string {
@@ -158,12 +218,17 @@ async function runSparseCheckout(
     credentials: options?.credentials,
   });
 
-  let revisionNumber = parseSvnRevision(bootstrapOutput);
+  const revisionNumber = await resolveSparseCheckoutRevision(
+    parseCheckoutRevision(bootstrapOutput),
+    {
+      cwd: path,
+    }
+  );
   const outputs = [bootstrapOutput];
 
   for (const sparseRelativePath of sparseRelativePaths) {
     const updateOutput = await runSvnText(
-      ['update', '--parents', '--depth', 'infinity', sparseRelativePath],
+      buildSparseUpdateArgs(sparseRelativePath, revisionNumber),
       {
         cwd: path,
         trustSslFailures: isHttpsRepositoryUrl(url) && options?.trustSsl,
@@ -171,7 +236,6 @@ async function runSparseCheckout(
         credentials: options?.credentials,
       }
     );
-    revisionNumber = parseSvnRevision(updateOutput) ?? revisionNumber;
     outputs.push(updateOutput);
   }
 
@@ -194,8 +258,9 @@ function parseCheckoutProgress(line: string): {
 }
 
 function parseCheckoutRevision(output: string): number | null {
-  const match = output.match(/Checked out revision (\d+)\./);
-  return match ? parseInt(match[1], 10) : null;
+  const match = output.match(/^Checked out revision (\d+)\.\r?$/m);
+  const revision = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(revision) ? revision : null;
 }
 
 export async function checkout(
@@ -204,7 +269,12 @@ export async function checkout(
   revision?: string,
   depth?: 'empty' | 'files' | 'immediates' | 'infinity',
   options?: InternalCheckoutOptions
-): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string }> {
+): Promise<{
+  success: boolean;
+  revision: SvnOperationRevision;
+  output?: string;
+  diskFull?: SvnDiskFullErrorDetails;
+}> {
   const operationContext: Partial<SvnExecutionContext> = {};
 
   try {
@@ -232,11 +302,7 @@ export async function checkout(
       output,
     };
   } catch (error) {
-    return {
-      success: false,
-      revision: null,
-      output: error instanceof Error ? error.message : 'Checkout failed',
-    };
+    return toCheckoutFailure(error, path);
   }
 }
 
@@ -253,6 +319,7 @@ export async function checkoutWithProgress(
   revision: SvnOperationRevision;
   output?: string;
   filesProcessed?: number;
+  diskFull?: SvnDiskFullErrorDetails;
 }> {
   const operationContext: Partial<SvnExecutionContext> = {};
   const controller = new AbortController();
@@ -285,9 +352,13 @@ export async function checkoutWithProgress(
         maxStderrBytes: DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES,
         onStdout: (chunk) => {
           revisionBuffer = (revisionBuffer + chunk).slice(-2000);
-          streamedRevision = parseSvnRevision(revisionBuffer) ?? streamedRevision;
+          streamedRevision = parseCheckoutRevision(revisionBuffer) ?? streamedRevision;
         },
       });
+      const revisionNumber = await resolveSparseCheckoutRevision(
+        streamedRevision ?? parseCheckoutRevision(result.stdout),
+        { cwd: path, signal: controller.signal }
+      );
 
       for (const sparseRelativePath of sparseRelativePaths) {
         currentPath = sparseRelativePath;
@@ -300,7 +371,7 @@ export async function checkoutWithProgress(
         });
 
         const updateOutput = await runSvnText(
-          ['update', '--parents', '--depth', 'infinity', sparseRelativePath],
+          buildSparseUpdateArgs(sparseRelativePath, revisionNumber),
           {
             cwd: path,
             trustSslFailures: isHttpsRepositoryUrl(url) && options?.trustSsl,
@@ -309,7 +380,6 @@ export async function checkoutWithProgress(
             signal: controller.signal,
           }
         );
-        streamedRevision = parseSvnRevision(updateOutput) ?? streamedRevision;
         result.stdout += updateOutput;
       }
 
@@ -317,7 +387,7 @@ export async function checkoutWithProgress(
 
       return {
         success: true,
-        revision: streamedRevision ?? parseSvnRevision(result.stdout),
+        revision: revisionNumber,
         output: result.stdout,
         filesProcessed,
       };
@@ -375,16 +445,12 @@ export async function checkoutWithProgress(
 
     return {
       success: true,
-      revision: streamedRevision || parseCheckoutRevision(result.stdout),
+      revision: streamedRevision ?? parseCheckoutRevision(result.stdout),
       output: result.stdout,
       filesProcessed,
     };
   } catch (error) {
-    return {
-      success: false,
-      revision: null,
-      output: error instanceof Error ? error.message : 'Checkout failed',
-    };
+    return toCheckoutFailure(error, path);
   } finally {
     if (activeCheckouts.get(checkoutId) === controller) {
       activeCheckouts.delete(checkoutId);

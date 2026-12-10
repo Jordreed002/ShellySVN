@@ -1,4 +1,5 @@
 import type { SvnExternalsResult, SvnStatusResult } from '@shared/types';
+import { visitSvnStatusProblems } from '@shared/svn-status-summary';
 
 import type { RepoProblem } from './types';
 
@@ -22,45 +23,52 @@ export function deriveProblems(options: {
     incomingCapped = false,
   } = options;
   const problems: RepoProblem[] = [];
-
-  for (const entry of status?.entries ?? []) {
-    if (entry.status === 'C') {
-      problems.push({
-        kind: 'text-conflict',
-        severity: 'blocking',
-        path: entry.path,
-        title: `Conflicted · ${entry.path}`,
-        explanation:
-          'You and someone else changed the same lines. Subversion kept every version alongside the file and stopped, rather than guessing. Commit is blocked until this is resolved.',
-        command: `svn resolve --accept working "${entry.path}"`,
-      });
-    }
-    if (entry.status === '!') {
-      problems.push({
-        kind: 'tree-conflict',
-        severity: 'blocking',
-        path: entry.path,
-        title: `Missing or tree conflict · ${entry.path}`,
-        explanation:
-          'The item is versioned but absent from disk, or an incoming change collided with a local move or delete. No merge editor helps with this — it needs a decision about which structure wins.',
-        command: `svn resolve --accept working "${entry.path}"`,
-      });
-    }
-    if (entry.lock) {
-      const lockedAt = Date.parse(entry.lock.date);
-      const ageDays = Number.isNaN(lockedAt) ? 0 : (Date.now() - lockedAt) / (1000 * 60 * 60 * 24);
-      if (ageDays > staleLockDays) {
+  visitSvnStatusProblems(
+    status?.entries ?? [],
+    (kind, entry, lockAgeDays) => {
+      if (kind === 'tree-conflict') {
+        problems.push({
+          kind: 'tree-conflict',
+          severity: 'blocking',
+          path: entry.path,
+          title: `Tree conflict · ${entry.path}`,
+          explanation:
+            'An incoming structural change collided with a local move or delete. No merge editor can decide which directory structure should win.',
+          command: `svn resolve --accept working "${entry.path}"`,
+        });
+      } else if (kind === 'text-conflict') {
+        problems.push({
+          kind: 'text-conflict',
+          severity: 'blocking',
+          path: entry.path,
+          title: `Conflicted · ${entry.path}`,
+          explanation:
+            'You and someone else changed the same lines. Subversion kept every version alongside the file and stopped, rather than guessing. Commit is blocked until this is resolved.',
+          command: `svn resolve --accept working "${entry.path}"`,
+        });
+      } else if (kind === 'missing') {
+        problems.push({
+          kind: 'missing',
+          severity: 'blocking',
+          path: entry.path,
+          title: `Missing · ${entry.path}`,
+          explanation:
+            'The working copy still expects this versioned item, but it is absent from disk. Restore it, or schedule its deletion explicitly before committing.',
+          command: `svn revert "${entry.path}"`,
+        });
+      } else if (entry.lock) {
         problems.push({
           kind: 'stale-lock',
           severity: 'warning',
           path: entry.path,
           title: `Stale lock · ${entry.path}`,
-          explanation: `Held by ${entry.lock.owner} for ${Math.round(ageDays)} days. Subversion locks never expire on their own, so a forgotten lock blocks everyone until it is broken.`,
+          explanation: `Held by ${entry.lock.owner} for ${Math.round(lockAgeDays)} days. Subversion locks never expire on their own, so a forgotten lock blocks everyone until it is broken.`,
           command: `svn unlock --force "${entry.path}"`,
         });
       }
-    }
-  }
+    },
+    staleLockDays
+  );
 
   if (needsCleanup) {
     problems.push({

@@ -28,6 +28,7 @@ concurrency:
 
 env:
   SVN_VERSION: '1.14.5'
+  SVN_MACOS_SERIES: '1.14-1.15'
   SVN_WINDOWS_SHA256: '0720804a1ae1d0279307e84b54e2b9534f199c5de2b498a5343047829eb19441'
 
 permissions:
@@ -102,7 +103,7 @@ jobs:
             artifact-name: svn-darwin-x64
           - platform: darwin
             arch: arm64
-            runner: macos-14
+            runner: macos-15
             artifact-name: svn-darwin-arm64
           - platform: linux
             arch: x64
@@ -115,7 +116,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: binaries/${{ matrix.platform }}-${{ matrix.arch }}
-          key: svn-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.SVN_VERSION }}-${{ env.SVN_WINDOWS_SHA256 }}
+          key: svn-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.platform == 'darwin' && env.SVN_MACOS_SERIES || env.SVN_VERSION }}-${{ env.SVN_WINDOWS_SHA256 }}
 
       - name: Download SVN for Windows
         if: matrix.platform == 'win32' && steps.cache-svn.outputs.cache-hit != 'true'
@@ -139,9 +140,9 @@ jobs:
         run: |
           mkdir -p binaries/${{ matrix.platform }}-${{ matrix.arch }}/svn/lib
           brew install subversion dylibbundler
-          SVN_PATH=$(which svn)
+          SVN_PATH="$(brew --prefix subversion)/bin/svn"
           echo "SVN installed at: $SVN_PATH"
-          svn --version
+          "$SVN_PATH" --version
           cp "$SVN_PATH" binaries/${{ matrix.platform }}-${{ matrix.arch }}/svn/
           dylibbundler -od -b \
             -x binaries/${{ matrix.platform }}-${{ matrix.arch }}/svn/svn \
@@ -177,12 +178,14 @@ jobs:
 
       - name: Verify prepared SVN version (macOS/Linux)
         if: matrix.platform != 'win32'
+        env:
+          SVN_PLATFORM: ${{ matrix.platform }}
         run: |
           svn_binary="binaries/${{ matrix.platform }}-${{ matrix.arch }}/svn/svn"
-          version="$($svn_binary --version --quiet)"
-          case "$version" in
-            1.14.*) ;;
-            *) echo "Prepared SVN client reported '$version'; expected SVN 1.14.x."; exit 1 ;;
+          version="$("$svn_binary" --version --quiet)"
+          case "$SVN_PLATFORM/$version" in
+            darwin/1.14.*|darwin/1.15.*|linux/1.14.*) ;;
+            *) echo "Unexpected SVN version '$version' for $SVN_PLATFORM."; exit 1 ;;
           esac
 
       - name: Upload artifact
@@ -217,7 +220,7 @@ jobs:
             artifact-name: shelly-engine-darwin-x64
           - platform: darwin
             arch: arm64
-            runner: macos-14
+            runner: macos-15
             target: bun-darwin-arm64
             ext: ''
             artifact-name: shelly-engine-darwin-arm64
@@ -301,7 +304,7 @@ jobs:
           - arch: x64
             runner: macos-15-intel
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
 
     steps:
       - name: Checkout
@@ -877,7 +880,7 @@ jobs:
             This release is for the standalone ShellySVN desktop app. Native Windows Explorer and macOS Finder integration remains release-gated unless called out explicitly in this section.
 
             ### What's Changed
-            See [commit history](https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}) for details.
+            See the [changelog](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md) and [commit history](https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}) for details.
           files: |
             artifacts/**/*.dmg
             artifacts/**/*.zip

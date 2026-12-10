@@ -16,10 +16,12 @@ const mockState = vi.hoisted(() => ({
   getSvnExecutionContext: vi.fn(),
 }));
 
+vi.mock('electron', () => ({ app: {}, shell: {} }));
+
 vi.mock('../../settings-manager', () => ({
   getSettingsManager: () => ({
     ready: vi.fn().mockResolvedValue(undefined),
-    getSvnClientPath: () => 'svn',
+    resolveSvnClientPath: () => Promise.resolve('svn'),
     getSvnExecutionContext: mockState.getSvnExecutionContext,
   }),
 }));
@@ -48,6 +50,7 @@ vi.mock('../../utils/debug', () => ({
 }));
 
 import { checkout } from '../svn-checkout';
+import { getStatusService } from '../status-service';
 import { commit } from '../svn-commit';
 import { catRepositoryFile } from '../svn-content';
 import { getMergeInfo, getUrlDiff } from '../svn-history';
@@ -913,6 +916,8 @@ describeIfSvn('release-critical SVN workflows against a real repository', () => 
     );
 
     await expect(resolveConflict(peerFile, 'mine-full')).resolves.toEqual({ success: true });
+    // The IPC handler invalidates cached status after the service resolves the conflict.
+    getStatusService().invalidatePath(peerFile);
     expect(readFileSync(peerFile, 'utf8')).toBe('local change\n');
     expect((await getStatus(peerPath)).entries).toEqual(
       expect.arrayContaining([expect.objectContaining({ path: peerFile, status: 'M' })])

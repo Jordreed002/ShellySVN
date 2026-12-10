@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   RefreshCw,
-  X,
   Check,
   AlertCircle,
   AlertTriangle,
@@ -17,11 +16,22 @@ import {
   Activity,
   GitBranch,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 import type { RepoDiagnostics } from '@shared/types';
+import {
+  diagnostics as diagnosticsKey,
+  svnCommandTimeline,
+  workingCopyHealth,
+} from '@renderer/lib/queryKeys';
+import {
+  RECURSIVE_STATUS_QUERY_TIMEOUT_MS,
+  svnReadCancellation,
+} from '@renderer/lib/queryTimeout';
 import { redactDiagnosticText } from './ErrorBoundary/redaction';
-import { useFocusTrap } from '@renderer/hooks/useFocusTrap';
+import { DialogBase } from './ui/DialogBase';
+import { WorkingCopyFixWizard } from './ui/WorkingCopyFixWizard';
 
 interface RepoDiagnosticsProps {
   workingCopyPath: string;
@@ -99,7 +109,12 @@ export function buildDiagnosticsReport(
         },
         connection: {
           status: diagnostics.connectionStatus,
-          error: diagnostics.connectionError,
+          // The live panel prints the attempted password for debugging; the
+          // copied report must not leak it, so scrub the detail block.
+          error: diagnostics.connectionError?.replace(
+            /password: ".*?" \(\d+ characters[^)]*\)/g,
+            'password: "••••••"'
+          ),
         },
       },
       null,
@@ -117,7 +132,7 @@ export function RepoDiagnosticsPanel({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [isTrustingCertificate, setIsTrustingCertificate] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const dialogRef = useFocusTrap<HTMLDivElement>({ onEscape: onClose, preventScroll: true });
+  const [isFixWizardOpen, setIsFixWizardOpen] = useState(false);
 
   const {
     data: diagnostics,
@@ -125,18 +140,22 @@ export function RepoDiagnosticsPanel({
     error: queryError,
     refetch,
   } = useQuery({
-    queryKey: ['diagnostics', workingCopyPath],
+    queryKey: diagnosticsKey(workingCopyPath),
     queryFn: () => window.api.svn.diagnostics(workingCopyPath),
     staleTime: 30000, // 30 seconds
   });
   const healthQuery = useQuery({
-    queryKey: ['working-copy-health', workingCopyPath],
-    queryFn: () => window.api.svn.workingCopyHealth(workingCopyPath),
+    queryKey: workingCopyHealth(workingCopyPath),
+    queryFn: ({ signal }) =>
+      window.api.svn.workingCopyHealth(workingCopyPath, svnReadCancellation(signal)),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+    retry: false,
+    refetchOnWindowFocus: false,
     enabled: typeof window.api.svn.workingCopyHealth === 'function',
     staleTime: 30_000,
   });
   const timelineQuery = useQuery({
-    queryKey: ['svn-command-timeline'],
+    queryKey: svnCommandTimeline(),
     queryFn: () => window.api.svn.commandTimeline(),
     enabled: typeof window.api.svn.commandTimeline === 'function',
     staleTime: 5_000,
@@ -202,28 +221,18 @@ export function RepoDiagnosticsPanel({
   }, [handleRefresh]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-4"
-      onClick={onClose}
-      role="presentation"
-    >
-      <div
-        ref={dialogRef}
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-white shadow-xl dark:bg-gray-800"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="repository-diagnostics-title"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
-          <h2
-            id="repository-diagnostics-title"
-            className="text-lg font-semibold text-gray-900 dark:text-gray-100"
-          >
-            Repository Diagnostics
-          </h2>
-          <div className="flex items-center gap-2">
+    <>
+      {/* DialogBase keeps this dialog on the shared z-40 modal layer and the
+          dialog stack, so the fix wizard opens (and takes Escape/Tab) above it
+          instead of hiding behind an ad-hoc z-50 overlay. */}
+      <DialogBase
+        isOpen
+        onClose={onClose}
+        title="Repository Diagnostics"
+        className="flex w-full max-w-lg flex-col"
+        closeButtonLabel="Close repository diagnostics"
+        headerExtras={
+          <>
             <button
               onClick={handleCopyDiagnostics}
               disabled={!diagnostics}
@@ -250,19 +259,118 @@ export function RepoDiagnosticsPanel({
                 aria-hidden="true"
               />
             </button>
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-              title="Close (Esc)"
-              aria-label="Close repository diagnostics"
-            >
-              <X className="w-4 h-4 text-gray-600 dark:text-gray-400" />
-            </button>
-          </div>
-        </div>
-
+          </>
+        }
+      >
         {/* Content */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {healthQuery.isFetching && (
+            <div className="text-sm text-gray-600 dark:text-gray-400" role="status">
+              Scanning working-copy health
+            </div>
+          )}
+          {healthQuery.isError && (
+            <div
+              className="rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20"
+              role="alert"
+            >
+              <p className="text-red-700 dark:text-red-400">Working-copy health scan failed</p>
+              <p className="mt-1 text-sm text-red-600 dark:text-red-500">
+                {healthQuery.error.message}
+              </p>
+            </div>
+          )}
+          {healthQuery.data && !healthQuery.isError && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Activity className="h-5 w-5 text-accent" />
+                  <h3 className="font-medium text-gray-900 dark:text-gray-100">
+                    Working-copy health
+                  </h3>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-gray-500">
+                    {healthQuery.data.minimumRevision === healthQuery.data.maximumRevision
+                      ? `r${healthQuery.data.minimumRevision ?? '—'}`
+                      : `r${healthQuery.data.minimumRevision ?? '—'}–r${healthQuery.data.maximumRevision ?? '—'}`}
+                  </span>
+                  {healthQuery.data.issues.some(
+                    (issue) => issue.kind === 'missing' || issue.kind === 'obstructed'
+                  ) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm gap-1.5"
+                      onClick={() => setIsFixWizardOpen(true)}
+                      data-testid="open-fix-wizard"
+                    >
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                      Fix working copy…
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  ['Changes', healthQuery.data.counts.changes],
+                  ['Conflicts', healthQuery.data.counts.conflicts],
+                  ['Switched', healthQuery.data.counts.switched],
+                  ['Externals', healthQuery.data.counts.externals],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="rounded border border-gray-200 bg-white px-2 py-2 text-center dark:border-gray-700 dark:bg-gray-800"
+                  >
+                    <div className="font-mono text-base font-semibold text-gray-900 dark:text-gray-100">
+                      {value}
+                    </div>
+                    <div className="text-[10px] uppercase tracking-wide text-gray-500">
+                      {label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {healthQuery.data.issues.length === 0 ? (
+                <p className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
+                  <Check className="h-4 w-4" />
+                  No working-copy hygiene risks detected.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {healthQuery.data.issues.map((issue) => (
+                    <div
+                      key={issue.id}
+                      className="flex items-start gap-2 rounded border border-gray-200 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-800"
+                    >
+                      <span
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${issue.severity === 'danger' ? 'bg-red-500' : issue.severity === 'warning' ? 'bg-yellow-500' : 'bg-blue-500'}`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+                          <span>{issue.title}</span>
+                          <span className="text-[10px] uppercase tracking-wide text-gray-500">
+                            {issue.severity}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-500">{issue.detail}</div>
+                        {issue.paths.length > 0 && (
+                          <div
+                            className="mt-1 truncate font-mono text-[10px] text-gray-400"
+                            title={issue.paths.join('\n')}
+                          >
+                            {issue.affectedPathCount ?? issue.paths.length} affected path
+                            {(issue.affectedPathCount ?? issue.paths.length) === 1 ? '' : 's'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {isLoading ? (
             <div className="flex items-center justify-center py-8" role="status" aria-live="polite">
               <Loader
@@ -283,82 +391,6 @@ export function RepoDiagnosticsPanel({
             </div>
           ) : diagnostics ? (
             <>
-              {healthQuery.data && (
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Activity className="h-5 w-5 text-accent" />
-                      <h3 className="font-medium text-gray-900 dark:text-gray-100">
-                        Working-copy health
-                      </h3>
-                    </div>
-                    <span className="font-mono text-xs text-gray-500">
-                      {healthQuery.data.minimumRevision === healthQuery.data.maximumRevision
-                        ? `r${healthQuery.data.minimumRevision ?? '—'}`
-                        : `r${healthQuery.data.minimumRevision ?? '—'}–r${healthQuery.data.maximumRevision ?? '—'}`}
-                    </span>
-                  </div>
-                  <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {[
-                      ['Changes', healthQuery.data.counts.changes],
-                      ['Conflicts', healthQuery.data.counts.conflicts],
-                      ['Switched', healthQuery.data.counts.switched],
-                      ['Externals', healthQuery.data.counts.externals],
-                    ].map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="rounded border border-gray-200 bg-white px-2 py-2 text-center dark:border-gray-700 dark:bg-gray-800"
-                      >
-                        <div className="font-mono text-base font-semibold text-gray-900 dark:text-gray-100">
-                          {value}
-                        </div>
-                        <div className="text-[10px] uppercase tracking-wide text-gray-500">
-                          {label}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  {healthQuery.data.issues.length === 0 ? (
-                    <p className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
-                      <Check className="h-4 w-4" />
-                      No working-copy hygiene risks detected.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {healthQuery.data.issues.map((issue) => (
-                        <div
-                          key={issue.id}
-                          className="flex items-start gap-2 rounded border border-gray-200 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-800"
-                        >
-                          <span
-                            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${issue.severity === 'danger' ? 'bg-red-500' : issue.severity === 'warning' ? 'bg-yellow-500' : 'bg-blue-500'}`}
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
-                              <span>{issue.title}</span>
-                              <span className="text-[10px] uppercase tracking-wide text-gray-500">
-                                {issue.severity}
-                              </span>
-                            </div>
-                            <div className="text-xs text-gray-500">{issue.detail}</div>
-                            {issue.paths.length > 0 && (
-                              <div
-                                className="mt-1 truncate font-mono text-[10px] text-gray-400"
-                                title={issue.paths.join('\n')}
-                              >
-                                {issue.paths.length} affected path
-                                {issue.paths.length === 1 ? '' : 's'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
               {timelineQuery.data && timelineQuery.data.length > 0 && (
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900">
                   <div className="mb-3 flex items-center justify-between gap-3">
@@ -663,7 +695,15 @@ export function RepoDiagnosticsPanel({
             Close
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBase>
+      <WorkingCopyFixWizard
+        isOpen={isFixWizardOpen}
+        onClose={() => setIsFixWizardOpen(false)}
+        workingCopyPath={workingCopyPath}
+        onRepaired={() => {
+          void refetchHealth();
+        }}
+      />
+    </>
   );
 }

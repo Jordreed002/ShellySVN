@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SvnStatusEntry, SvnStatusChar } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
+import { fsGetDeepStatus, fsGetStatus } from '@renderer/lib/queryKeys';
 
 export interface IncrementalStatusProgress {
   phase: 'idle' | 'scanning' | 'processing' | 'complete' | 'error';
@@ -125,9 +127,10 @@ export function useIncrementalStatus(options: IncrementalStatusOptions) {
 
     try {
       // First, get the raw status output
-      const statusResult = await window.api.svn.status(path, {
-        signal: abortControllerRef.current.signal,
-      });
+      const statusResult = await window.api.svn.status(
+        path,
+        svnReadCancellation(abortControllerRef.current.signal)
+      );
       assertSuccessfulSvnRead(statusResult);
 
       if (abortControllerRef.current?.signal.aborted) {
@@ -204,8 +207,8 @@ export function useIncrementalStatus(options: IncrementalStatusOptions) {
 
       // These fs:* keys contain FsStatusResult, not SvnStatusResult. Mark them
       // stale so active filesystem consumers refetch the correctly shaped data.
-      void queryClient.invalidateQueries({ queryKey: ['fs:getStatus', path] });
-      void queryClient.invalidateQueries({ queryKey: ['fs:getDeepStatus', path] });
+      void queryClient.invalidateQueries({ queryKey: fsGetStatus(path) });
+      void queryClient.invalidateQueries({ queryKey: fsGetDeepStatus(path) });
 
       onUpdateRef.current?.({
         type: 'complete',

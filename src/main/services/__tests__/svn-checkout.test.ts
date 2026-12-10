@@ -9,11 +9,17 @@ const mockState = vi.hoisted(() => ({
   sslSet: vi.fn(),
 }));
 
-vi.mock('../svn-executor', () => ({
-  DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES: 1024 * 1024,
-  runSvn: mockState.runSvn,
-  runSvnText: mockState.runSvnText,
-}));
+vi.mock('../svn-executor', async (importOriginal) => {
+  // Keep the pure disk-full classifiers real (item #30 coverage) while the
+  // spawning path stays mocked.
+  const actual = await importOriginal<typeof import('../svn-executor')>();
+  return {
+    ...actual,
+    DEFAULT_STREAMED_SVN_OUTPUT_CAP_BYTES: 1024 * 1024,
+    runSvn: mockState.runSvn,
+    runSvnText: mockState.runSvnText,
+  };
+});
 
 vi.mock('../../utils/debug', () => ({
   debug: {
@@ -77,6 +83,7 @@ describe('svn-checkout progress', () => {
         '--non-interactive',
         '--depth',
         'infinity',
+        '--',
         'https://example.test/svn/project',
         'C:\\wc',
       ],
@@ -109,6 +116,7 @@ describe('svn-checkout progress', () => {
         '123',
         '--depth',
         'files',
+        '--',
         'https://example.test/svn/project',
         'C:\\wc',
       ],
@@ -118,6 +126,15 @@ describe('svn-checkout progress', () => {
         credentials: { username: 'alice', password: 'secret' },
       })
     );
+  });
+
+  it('rejects an invalid checkout revision before spawning svn', async () => {
+    const result = await checkout('https://example.test/svn/project', 'C:\\wc', 'latest');
+
+    expect(result.success).toBe(false);
+    expect(result.revision).toBeNull();
+    expect(result.output).toContain('not a valid SVN revision');
+    expect(mockState.runSvnText).not.toHaveBeenCalled();
   });
 
   it('persists trusted SSL failures after a permanent-trust checkout succeeds', async () => {
@@ -191,6 +208,7 @@ describe('svn-checkout progress', () => {
         '--non-interactive',
         '--depth',
         'empty',
+        '--',
         'https://example.test/svn/project/trunk',
         'C:\\wc',
       ],
@@ -198,15 +216,150 @@ describe('svn-checkout progress', () => {
     );
     expect(mockState.runSvnText).toHaveBeenNthCalledWith(
       2,
-      ['update', '--parents', '--depth', 'infinity', 'src/file1.ts'],
+      ['update', '--parents', '--depth', 'infinity', '-r', '12', '--', 'src/file1.ts'],
       expect.objectContaining({ cwd: 'C:\\wc' })
     );
     expect(mockState.runSvnText).toHaveBeenNthCalledWith(
       3,
-      ['update', '--parents', '--depth', 'infinity', 'src/file2.ts'],
+      ['update', '--parents', '--depth', 'infinity', '-r', '12', '--', 'src/file2.ts'],
       expect.objectContaining({ cwd: 'C:\\wc' })
     );
   });
+
+  it.each([
+    { progress: false, requestedRevision: '7', bootstrapRevision: 7 },
+    { progress: true, requestedRevision: '{2025-01-01}', bootstrapRevision: 12 },
+    { progress: true, requestedRevision: 'HEAD', bootstrapRevision: 0 },
+  ])(
+    'pins sparse expansions to revision $bootstrapRevision after checking out $requestedRevision',
+    async ({ progress, requestedRevision, bootstrapRevision }) => {
+      const url = 'https://example.test/svn/project/trunk';
+      const path = 'C:\\wc';
+      const options = { sparsePaths: ['src', 'docs'] };
+      const summary = `Checked out revision ${bootstrapRevision}.`;
+      mockState.runSvnText.mockResolvedValue('At revision 123.');
+      if (progress) {
+        mockState.runSvn.mockImplementation(async (_args, { onStdout }) => {
+          onStdout('Checked out rev');
+          onStdout(`ision ${bootstrapRevision}.\r\n`);
+          return { stdout: '', stderr: '', code: 0, stdoutTruncated: true };
+        });
+      } else {
+        mockState.runSvnText.mockResolvedValueOnce(summary);
+      }
+
+      const result = progress
+        ? await checkoutWithProgress(
+            { sender: { send: vi.fn() } } as never,
+            'sparse-pinned',
+            url,
+            path,
+            requestedRevision,
+            'empty',
+            options
+          )
+        : await checkout(url, path, requestedRevision, 'empty', options);
+
+      expect(result).toMatchObject({ success: true, revision: bootstrapRevision });
+      const updates = mockState.runSvnText.mock.calls.filter(([args]) => args[0] === 'update');
+      expect(updates.map(([args]) => args)).toEqual(
+        options.sparsePaths.map((target) => [
+          'update',
+          '--parents',
+          '--depth',
+          'infinity',
+          '-r',
+          String(bootstrapRevision),
+          '--',
+          target,
+        ])
+      );
+    }
+  );
+
+  it('gets the sparse base revision from the working copy if checkout omits the summary', async () => {
+    const url = 'https://example.test/svn/project';
+    mockState.runSvnText
+      .mockResolvedValueOnce('Checkout summary unavailable.')
+      .mockResolvedValueOnce(
+        `<info><entry path="." revision="8" kind="dir"><url>${url}</url></entry></info>`
+      )
+      .mockResolvedValueOnce('At revision 8.');
+
+    await expect(
+      checkout(url, 'C:\\wc', 'HEAD', 'empty', { sparsePaths: ['src'] })
+    ).resolves.toMatchObject({
+      success: true,
+      revision: 8,
+    });
+    expect(mockState.runSvnText).toHaveBeenNthCalledWith(2, ['info', '--xml', '--', '.'], {
+      cwd: 'C:\\wc',
+    });
+    expect(mockState.runSvnText).toHaveBeenNthCalledWith(
+      3,
+      ['update', '--parents', '--depth', 'infinity', '-r', '8', '--', 'src'],
+      expect.objectContaining({ cwd: 'C:\\wc' })
+    );
+  });
+
+  it('stops sparse expansion when there is no reliable checkout revision', async () => {
+    mockState.runSvnText.mockResolvedValue('');
+    await expect(
+      checkout('https://example.test/svn/project', 'C:\\wc', undefined, 'empty', {
+        sparsePaths: ['src'],
+      })
+    ).resolves.toMatchObject({
+      success: false,
+      revision: null,
+      output: 'Could not determine the checkout revision for sparse expansion.',
+    });
+    expect(mockState.runSvnText).toHaveBeenCalledTimes(2);
+    expect(mockState.runSvnText.mock.calls.map(([args]) => args[0])).toEqual(['checkout', 'info']);
+  });
+
+  it.each([false, true])(
+    'escapes sparse directory names in progress=%s checkout',
+    async (progress) => {
+      const url = 'https://example.test/svn/project/trunk';
+      const credentials = { username: 'alice', password: 'secret' };
+      mockState.runSvnText.mockResolvedValue('Updated to revision 12.');
+      if (!progress) mockState.runSvnText.mockResolvedValueOnce('Checked out revision 12.');
+      mockState.runSvn.mockResolvedValue({
+        stdout: 'Checked out revision 12.',
+        stderr: '',
+        code: 0,
+      });
+      const options = {
+        sparsePaths: [`${url}/dir@name`, `${url}/-directory`],
+        credentials,
+      };
+
+      const result = progress
+        ? await checkoutWithProgress(
+            { sender: { send: vi.fn() } } as never,
+            'sparse-escaped',
+            url,
+            'C:\\wc',
+            undefined,
+            'empty',
+            options
+          )
+        : await checkout(url, 'C:\\wc', undefined, 'empty', options);
+
+      expect(result.success).toBe(true);
+      const updates = mockState.runSvnText.mock.calls.filter(([args]) => args[0] === 'update');
+      expect(updates).toHaveLength(2);
+      expect(updates[0]).toEqual([
+        ['update', '--parents', '--depth', 'infinity', '-r', '12', '--', 'dir@name@'],
+        expect.objectContaining({ cwd: 'C:\\wc', credentials }),
+      ]);
+      expect(updates[1]).toEqual([
+        ['update', '--parents', '--depth', 'infinity', '-r', '12', '--', '-directory'],
+        expect.objectContaining({ cwd: 'C:\\wc', credentials }),
+      ]);
+      if (progress) expect(updates[0][1].signal).toBeInstanceOf(AbortSignal);
+    }
+  );
 
   it('rejects sparse selections outside the checkout URL before checkout starts', async () => {
     const result = await checkout(
@@ -273,6 +426,7 @@ describe('svn-checkout progress', () => {
         '7',
         '--depth',
         'immediates',
+        '--',
         'https://example.test/svn/project',
         'C:\\wc',
       ],
@@ -309,5 +463,62 @@ describe('svn-checkout progress', () => {
       revision: null,
       output: 'SVN operation cancelled',
     });
+  });
+
+  it('maps a disk-full checkout failure to the typed recovery hint (item #30)', async () => {
+    mockState.runSvnText.mockRejectedValue(
+      new Error("svn: E720164: Can't write to file: There is not enough space on the disk.")
+    );
+
+    const result = await checkout('https://example.test/svn/project', 'C:\\wc');
+
+    expect(result.success).toBe(false);
+    expect(result.revision).toBeNull();
+    expect(result.diskFull).toMatchObject({
+      operationKind: 'checkout',
+      targetPath: 'C:\\wc',
+    });
+    expect(result.output).toBe(result.diskFull?.recoveryHint);
+    expect(result.output).toContain('Free up space');
+    expect(result.output).toContain('C:\\wc');
+    expect(result.output).not.toContain('E720164');
+  });
+
+  it('surfaces typed disk-full details from a failed progress checkout', async () => {
+    const send = vi.fn();
+    mockState.runSvn.mockRejectedValue(
+      Object.assign(new Error('write failed: no space left on device'), {
+        code: 'SVN_DISK_FULL',
+        diskFull: { operationKind: 'checkout', targetPath: null, recoveryHint: '' },
+      })
+    );
+
+    const result = await checkoutWithProgress(
+      { sender: { send } } as never,
+      'checkout-disk-full',
+      'https://example.test/svn/project',
+      '/tmp/wc'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.diskFull).toMatchObject({
+      operationKind: 'checkout',
+      targetPath: '/tmp/wc',
+    });
+    expect(result.output).toBe(result.diskFull?.recoveryHint);
+    expect(result.output).toContain('partial destination');
+  });
+
+  it('keeps ordinary checkout failures as raw messages without disk-full details', async () => {
+    mockState.runSvnText.mockRejectedValue(new Error('svn: E175002: connection refused'));
+
+    const result = await checkout('https://example.test/svn/project', 'C:\\wc');
+
+    expect(result).toEqual({
+      success: false,
+      revision: null,
+      output: 'svn: E175002: connection refused',
+    });
+    expect(result.diskFull).toBeUndefined();
   });
 });

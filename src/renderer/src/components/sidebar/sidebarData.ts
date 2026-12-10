@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SvnShelveListResult, SvnStatusChar, SvnStatusResult } from '@shared/types';
-// Read-only imports: the rail derives its local facts with the same pure
-// functions the repository browser uses, so the two never disagree.
-import { deriveProblems } from '@renderer/features/repo-browser/problemDerivation';
+import type { SvnShelveListResult, SvnStatusResult, SvnStatusSummary } from '@shared/types';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 import type {
   LocalPresence,
   ProblemKind,
   RepoProblem,
 } from '@renderer/features/repo-browser/types';
-import { readCachedInfo, readCachedStatus } from '@renderer/utils/cachedSvnRead';
+import { readCachedInfo, readCachedStatusSummary } from '@renderer/utils/cachedSvnRead';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
 
 const PINNED_KEY = 'shellysvn:pinned-repos';
 
@@ -50,9 +49,6 @@ export const PRESENCE_LABEL: Record<SidebarPresence, string> = {
   unknown: 'Checking local state',
 };
 
-/** Status chars that do NOT represent a pending local change. */
-const NON_CHANGE: ReadonlySet<SvnStatusChar> = new Set([' ', '?', 'I', 'X'] as SvnStatusChar[]);
-
 /* ── problems ────────────────────────────────────────────────────────────── */
 
 /**
@@ -65,7 +61,8 @@ const NON_CHANGE: ReadonlySet<SvnStatusChar> = new Set([' ', '?', 'I', 'X'] as S
  */
 const PROBLEM_WORD: Record<ProblemKind, { one: string; many: string }> = {
   'text-conflict': { one: 'conflicted (C)', many: 'conflicted (C)' },
-  'tree-conflict': { one: 'missing (!)', many: 'missing (!)' },
+  'tree-conflict': { one: 'tree conflict (C)', many: 'tree conflicts (C)' },
+  missing: { one: 'missing (!)', many: 'missing (!)' },
   'needs-cleanup': { one: 'needs cleanup', many: 'need cleanup' },
   'stale-lock': { one: 'stale lock', many: 'stale locks' },
   'floating-external': { one: 'floating external', many: 'floating externals' },
@@ -76,6 +73,7 @@ const PROBLEM_WORD: Record<ProblemKind, { one: string; many: string }> = {
 const PROBLEM_ORDER: ProblemKind[] = [
   'text-conflict',
   'tree-conflict',
+  'missing',
   'needs-cleanup',
   'stale-lock',
   'floating-external',
@@ -99,14 +97,30 @@ export function summarizeProblems(problems: readonly RepoProblem[]): WorkingCopy
     byKind.set(problem.kind, (byKind.get(problem.kind) ?? 0) + 1);
     if (problem.severity === 'blocking') blocking += 1;
   }
-  const summary = PROBLEM_ORDER.filter((kind) => byKind.has(kind))
-    .map((kind) => {
-      const count = byKind.get(kind) ?? 0;
-      const word = PROBLEM_WORD[kind];
-      return `${count} ${count === 1 ? word.one : word.many}`;
-    })
-    .join(' · ');
-  return { total: problems.length, blocking, summary };
+  return formatProblemCounts((kind) => byKind.get(kind) ?? 0, problems.length, blocking);
+}
+
+function formatProblemCounts(
+  countFor: (kind: ProblemKind) => number,
+  total: number,
+  blocking: number
+): WorkingCopyProblems {
+  const summary = PROBLEM_ORDER.flatMap((kind) => {
+    const count = countFor(kind);
+    if (!count) return [];
+    const word = PROBLEM_WORD[kind];
+    return [`${count} ${count === 1 ? word.one : word.many}`];
+  }).join(' · ');
+  return { total, blocking, summary };
+}
+
+function statusProblemCounts(problems: SvnStatusSummary['problems']): WorkingCopyProblems {
+  const blocking = problems['text-conflict'] + problems['tree-conflict'] + problems.missing;
+  return formatProblemCounts(
+    (kind) => (kind in problems ? problems[kind as keyof typeof problems] : 0),
+    blocking + problems['stale-lock'],
+    blocking
+  );
 }
 
 /**
@@ -119,8 +133,8 @@ export function summarizeProblems(problems: readonly RepoProblem[]): WorkingCopy
  * count is deliberately the `svn status` subset — conflicts, missing items and
  * stale locks — and the UI says so rather than implying it is the whole list.
  */
-export function deriveStatusProblems(status: SvnStatusResult, path: string): WorkingCopyProblems {
-  return summarizeProblems(deriveProblems({ status, externals: undefined, localPath: path }));
+export function deriveStatusProblems(status: SvnStatusResult): WorkingCopyProblems {
+  return statusProblemCounts(summarizeSvnStatus(status.entries).problems);
 }
 
 export interface RepoStatusCounts {
@@ -130,27 +144,22 @@ export interface RepoStatusCounts {
   problems: WorkingCopyProblems;
   source: 'network' | 'cache';
   cacheAge: number;
+  /** Only checkouts with missing paths need a remote probe. */
+  hasMissing?: boolean;
 }
 
-async function readRepoStatusCounts(path: string): Promise<RepoStatusCounts> {
-  const cachedRead = await readCachedStatus(path);
-  const result = cachedRead.data;
-  let changes = 0;
-  let conflicts = 0;
-  for (const entry of result.entries) {
-    if (entry.status === 'C') {
-      conflicts += 1;
-      changes += 1;
-    } else if (!NON_CHANGE.has(entry.status)) {
-      changes += 1;
-    }
-  }
+async function readRepoStatusCounts(path: string, signal: AbortSignal): Promise<RepoStatusCounts> {
+  const cachedRead = await readCachedStatusSummary(path, signal, () =>
+    window.api.svn.statusSummary(path, svnReadCancellation(signal))
+  );
+  const { changes, conflicts, problems, hasMissing } = cachedRead.data;
   return {
     changes,
     conflicts,
-    problems: deriveStatusProblems(result, path),
+    problems: statusProblemCounts(problems),
     source: cachedRead.source,
     cacheAge: cachedRead.age,
+    hasMissing,
   };
 }
 
@@ -180,7 +189,7 @@ export function deriveBranch(url: string): {
 }
 
 async function readWorkingCopyInfo(path: string): Promise<WorkingCopyInfo> {
-  const cachedRead = await readCachedInfo(path);
+  const cachedRead = await readCachedInfo(path, undefined, true);
   const info = cachedRead.data;
   const { branch, branchKind } = deriveBranch(info.url);
   return {
@@ -213,55 +222,104 @@ export interface WorkingCopySummary {
   info?: WorkingCopyInfo;
 }
 
-const EMPTY_OVERVIEW: ReadonlyMap<string, WorkingCopySummary> = new Map();
+function overviewData(results: Array<{ data: WorkingCopySummary | undefined }>) {
+  return results.map(({ data }) => data);
+}
+
+function remoteProblemData(results: Array<{ data: WorkingCopyProblems | undefined }>) {
+  return results.map(({ data }) => data);
+}
+
+/** Replace local-only problem counts with remote-aware counts as probes resolve. */
+export function reconcileOverviewProblems(
+  paths: string[],
+  overview: ReadonlyMap<string, WorkingCopySummary>,
+  remoteProblems: Array<WorkingCopyProblems | undefined>
+): ReadonlyMap<string, WorkingCopySummary> {
+  let reconciled: Map<string, WorkingCopySummary> | undefined;
+  for (let index = 0; index < paths.length; index += 1) {
+    const problems = remoteProblems[index];
+    const summary = overview.get(paths[index]);
+    if (!problems || !summary?.status?.hasMissing) continue;
+    reconciled ??= new Map(overview);
+    reconciled.set(paths[index], {
+      ...summary,
+      status: {
+        ...summary.status,
+        problems,
+      },
+    });
+  }
+  return reconciled ?? overview;
+}
 
 /**
- * Status and `svn info` for every working copy in the rail, resolved in one
- * query so the rows stay presentational.
- *
- * Both reads are local to the working copy. Each path is settled
- * independently — one dead path cannot blank the rail — and results are seeded
- * into the `['sidebar:info', path]` cache so the status bar and title bar read
- * them without a second `svn info`.
+ * Query each working copy separately so a mutation refreshes only affected rows.
+ * The active working copy also refreshes on focus to pick up external edits.
  */
-export function useWorkingCopyOverview(paths: string[]): ReadonlyMap<string, WorkingCopySummary> {
+export function useWorkingCopyOverview(
+  paths: string[],
+  activePath?: string
+): ReadonlyMap<string, WorkingCopySummary> {
   const queryClient = useQueryClient();
-  const key = paths.join(' ');
-
-  const { data } = useQuery({
-    queryKey: ['sidebar:overview', key],
-    queryFn: async () => {
-      const entries = await Promise.all(
-        paths.map(async (path): Promise<[string, WorkingCopySummary]> => {
-          const [status, info] = await Promise.allSettled([
-            readRepoStatusCounts(path),
-            readWorkingCopyInfo(path),
-          ]);
-          if (info.status === 'fulfilled') {
-            queryClient.setQueryData(['sidebar:info', path], info.value);
-          }
-          return [
-            path,
-            {
-              // `svn status` only succeeds inside a checkout, so a failed read
-              // means the path is not on disk as a working copy.
-              presence: status.status === 'fulfilled' ? 'full' : 'none',
-              status: status.status === 'fulfilled' ? status.value : undefined,
-              info: info.status === 'fulfilled' ? info.value : undefined,
-            },
-          ];
-        })
-      );
-      return new Map(entries);
-    },
-    enabled: paths.length > 0,
-    retry: false,
-    staleTime: 30_000,
-    gcTime: 5 * 60_000,
-    refetchOnWindowFocus: true,
+  const summaries = useQueries({
+    queries: paths.map((path) => ({
+      queryKey: ['sidebar:overview', path] as const,
+      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<WorkingCopySummary> => {
+        const [status, info] = await Promise.allSettled([
+          readRepoStatusCounts(path, signal),
+          queryClient.fetchQuery({
+            queryKey: ['sidebar:info', path],
+            queryFn: () => readWorkingCopyInfo(path),
+            retry: false,
+            staleTime: 30_000,
+          }),
+        ]);
+        signal.throwIfAborted();
+        return {
+          presence: status.status === 'fulfilled' ? 'full' : 'none',
+          status: status.status === 'fulfilled' ? status.value : undefined,
+          info: info.status === 'fulfilled' ? info.value : undefined,
+        };
+      },
+      meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+      retry: false,
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: path === activePath,
+    })),
+    combine: overviewData,
+  });
+  const remoteProblems = useQueries({
+    queries: paths.map((path, index) => ({
+      queryKey: ['sidebar:status-remote', path] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        window.api.svn.statusRemote(path, svnReadCancellation(signal)),
+      select: selectRemoteProblems,
+      enabled: Boolean(summaries[index]?.status?.hasMissing),
+      meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
+      retry: false,
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: path === activePath,
+    })),
+    combine: remoteProblemData,
   });
 
-  return data ?? EMPTY_OVERVIEW;
+  return useMemo(() => {
+    const overview = new Map<string, WorkingCopySummary>();
+    paths.forEach((path, index) => {
+      const summary = summaries[index];
+      if (!summary) return;
+      overview.set(path, summary);
+    });
+    return reconcileOverviewProblems(paths, overview, remoteProblems);
+  }, [paths, remoteProblems, summaries]);
+}
+
+function selectRemoteProblems(status: SvnStatusResult): WorkingCopyProblems | undefined {
+  if (status.error) return undefined;
+  return deriveStatusProblems(status);
 }
 
 /** A repository root, plus the working copies checked out from it. */

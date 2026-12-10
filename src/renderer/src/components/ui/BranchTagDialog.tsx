@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
-import { X, GitBranch, Tag, FolderOpen, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { GitBranch, Tag, FolderOpen, AlertCircle, CheckCircle, Loader2, Wand2 } from 'lucide-react';
 import { RepoBrowser } from './RepoBrowser';
+import { TagWizard } from './TagWizard';
+import { DialogBase } from './DialogBase';
 
 interface BranchTagDialogProps {
   isOpen: boolean;
@@ -9,6 +12,12 @@ interface BranchTagDialogProps {
   sourceUrl?: string;
   onComplete?: (url: string) => void;
   mode?: 'branch' | 'tag';
+  /**
+   * Overrides the default navigation to the repository browser after a tag is
+   * created (#51). By default this dialog navigates to `/repo-browser` with
+   * the new tag's URL.
+   */
+  onOpenInRepoBrowser?: (url: string) => void;
 }
 
 export function BranchTagDialog({
@@ -18,7 +27,9 @@ export function BranchTagDialog({
   sourceUrl,
   onComplete,
   mode = 'branch',
+  onOpenInRepoBrowser,
 }: BranchTagDialogProps) {
+  const navigate = useNavigate();
   const [destUrl, setDestUrl] = useState('');
   const [message, setMessage] = useState('');
   const [sourceRevision, setSourceRevision] = useState<'HEAD' | 'WORKING' | 'number'>('HEAD');
@@ -29,6 +40,9 @@ export function BranchTagDialog({
   const [success, setSuccess] = useState<{ revision: number; url: string } | null>(null);
   const [showRepoBrowser, setShowRepoBrowser] = useState(false);
   const [repoBaseUrl, setRepoBaseUrl] = useState('');
+  // #51: opt-in richer flow — the guided tag wizard with templates, dry run,
+  // and repository browsing. Off by default; existing behavior is untouched.
+  const [useTagWizard, setUseTagWizard] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -48,6 +62,7 @@ export function BranchTagDialog({
       setSuccess(null);
       setIsCreating(false);
       setShowRepoBrowser(false);
+      setUseTagWizard(false);
     }
   }, [isOpen, sourcePath, sourceUrl, mode]);
 
@@ -104,25 +119,46 @@ export function BranchTagDialog({
     }
   };
 
+  const closeRepoBrowser = () => setShowRepoBrowser(false);
+
   if (!isOpen) return null;
+
+  // #51: the guided tag wizard replaces the simple form when the user opts in.
+  if (useTagWizard && mode === 'tag') {
+    return (
+      <TagWizard
+        isOpen
+        onClose={handleClose}
+        sourcePath={sourcePath}
+        sourceUrl={sourceUrl}
+        onComplete={onComplete}
+        onOpenInRepoBrowser={
+          onOpenInRepoBrowser ??
+          ((url) => {
+            void navigate({ to: '/repo-browser', search: { url, localPath: undefined } });
+          })
+        }
+      />
+    );
+  }
 
   const Icon = mode === 'branch' ? GitBranch : Tag;
   const title = mode === 'branch' ? 'Create Branch' : 'Create Tag';
 
   return (
-    <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal w-[550px]" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="modal-header">
-          <h2 className="modal-title">
+    <>
+      <DialogBase
+        isOpen={isOpen}
+        onClose={handleClose}
+        dialogId={mode === 'tag' ? 'create-tag' : 'create-branch'}
+        title={
+          <span className="flex items-center gap-2">
             <Icon className={`w-5 h-5 ${mode === 'branch' ? 'text-accent' : 'text-success'}`} />
             {title}
-          </h2>
-          <button onClick={handleClose} className="btn-icon-sm" disabled={isCreating}>
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
+          </span>
+        }
+        className="w-[550px]"
+      >
         {/* Content */}
         {success ? (
           <div className="modal-body">
@@ -269,6 +305,23 @@ export function BranchTagDialog({
                   <span>{error}</span>
                 </div>
               )}
+
+              {/* #51: opt-in richer flow for tags */}
+              {mode === 'tag' && (
+                <button
+                  type="button"
+                  onClick={() => setUseTagWizard(true)}
+                  className="flex w-full items-center gap-2 rounded-lg border border-dashed border-border p-2.5 text-left text-xs text-text-secondary transition-fast hover:border-accent/50 hover:text-text"
+                >
+                  <Wand2 className="h-4 w-4 flex-shrink-0 text-accent" />
+                  <span>
+                    Need release names and templates? Use the{' '}
+                    <span className="font-medium text-text">Tag Wizard</span> — name presets
+                    (release/x.y.z, tags/#rev), version bumping, a dry-run preview, and a repository
+                    directory browser.
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Footer */}
@@ -301,46 +354,39 @@ export function BranchTagDialog({
             </div>
           </form>
         )}
-      </div>
+      </DialogBase>
 
-      {/* Repository Browser Modal */}
+      {/* Repository Browser Modal (nested: portals above and owns Escape) */}
       {showRepoBrowser && (
-        <div
-          className="modal-overlay"
-          onClick={() => setShowRepoBrowser(false)}
-          style={{ zIndex: 100 }}
+        <DialogBase
+          isOpen={showRepoBrowser}
+          onClose={closeRepoBrowser}
+          dialogId="branch-tag-repo-browser"
+          title={
+            <span className="flex items-center gap-2">
+              <FolderOpen className="w-5 h-5 text-accent" />
+              Browse Repository
+            </span>
+          }
+          className="w-[700px] h-[500px] flex flex-col"
         >
-          <div
-            className="modal w-[700px] h-[500px] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 className="modal-title">
-                <FolderOpen className="w-5 h-5 text-accent" />
-                Browse Repository
-              </h2>
-              <button onClick={() => setShowRepoBrowser(false)} className="btn-icon-sm">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-hidden">
-              <RepoBrowser
-                isOpen={true}
-                repoUrl={repoBaseUrl}
-                onNavigate={(url) => {
-                  setDestUrl(url);
-                }}
-                onClose={() => setShowRepoBrowser(false)}
-              />
-            </div>
-            <div className="modal-footer">
-              <button onClick={() => setShowRepoBrowser(false)} className="btn btn-primary">
-                Select
-              </button>
-            </div>
+          <div className="flex-1 overflow-hidden">
+            <RepoBrowser
+              isOpen={true}
+              repoUrl={repoBaseUrl}
+              onNavigate={(url) => {
+                setDestUrl(url);
+              }}
+              onClose={closeRepoBrowser}
+            />
           </div>
-        </div>
+          <div className="modal-footer">
+            <button onClick={closeRepoBrowser} className="btn btn-primary">
+              Select
+            </button>
+          </div>
+        </DialogBase>
       )}
-    </div>
+    </>
   );
 }

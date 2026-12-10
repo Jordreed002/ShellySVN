@@ -29,11 +29,20 @@ module.exports = {
           muted: 'rgb(var(--color-text-muted-rgb, 114 125 138) / <alpha-value>)',
           faint: 'rgb(var(--color-text-faint-rgb, 77 88 102) / <alpha-value>)',
         },
+        /*
+         * Accent shades hang off a single --color-accent-rgb triplet so a
+         * custom accent (settings → Appearance) restyles everything, and
+         * alpha utilities (bg-accent/10, border-accent/40, …) compose on top.
+         * `soft` is identical to DEFAULT in both themes, so it reads the base
+         * variable directly. `hover`/`muted` need per-theme lightening /
+         * darkening that one alpha can't express — useVisualSettings computes
+         * those triplets whenever the accent changes.
+         */
         accent: {
           DEFAULT: 'rgb(var(--color-accent-rgb, 88 166 255) / <alpha-value>)',
           hover: 'rgb(var(--color-accent-hover-rgb, 132 192 255) / <alpha-value>)',
           muted: 'rgb(var(--color-accent-muted-rgb, 56 139 253) / <alpha-value>)',
-          soft: 'rgb(var(--color-accent-soft-rgb, 88 166 255) / <alpha-value>)',
+          soft: 'rgb(var(--color-accent-rgb, 88 166 255) / <alpha-value>)',
         },
         // SVN Status Colors
         svn: {
@@ -92,10 +101,11 @@ module.exports = {
        * Tailwind's own `xs`/`sm`/`base`/... keys are untouched.
        */
       fontSize: {
-        '2xs': ['0.625rem', { lineHeight: '0.875rem' }], // legacy alias of text-10
-        9.5: ['9.5px', { lineHeight: '1.35' }], // mono counts, badges, caps micro-labels
-        10: ['10px', { lineHeight: '1.4' }], // eyebrow, column headers, mono meta
-        10.5: ['10.5px', { lineHeight: '1.4' }], // pills, status bar, kbd, hunk headers
+        // Legacy micro-size names retain a readable 11px floor.
+        '2xs': ['0.6875rem', { lineHeight: '1rem' }],
+        9.5: ['11px', { lineHeight: '1.4' }],
+        10: ['11px', { lineHeight: '1.4' }],
+        10.5: ['11px', { lineHeight: '1.4' }],
         11: ['11px', { lineHeight: '1.45' }], // flags, crumbs, mono revision numbers
         11.5: ['11.5px', { lineHeight: '1.5' }], // small buttons, tabs, diff/blame body
         12: ['12px', { lineHeight: '1.5' }], // dense prose, field labels
@@ -108,8 +118,8 @@ module.exports = {
         18: ['18px', { lineHeight: '1.2' }], // modal / section headings
       },
       letterSpacing: {
-        eyebrow: '0.13em', // .eyebrow, context-menu group labels
-        caps: '0.08em', // column headers, quieter uppercase labels
+        eyebrow: '0.02em', // quiet section and menu group labels
+        caps: '0.04em', // column headers
       },
       /*
        * Radius scale ported from the prototype: 4–11px in 1px steps, plus a 14px
@@ -130,7 +140,9 @@ module.exports = {
       },
       /*
        * Control heights from the prototype. Prefixed keys so Tailwind's numeric
-       * spacing scale (`h-8`, `p-6`, …) is untouched.
+       * spacing scale (`h-8`, `p-6`, …) is untouched. The row keys read the
+       * density variables (settings → Appearance → Density), so `h-row` /
+       * `h-row-tree` follow compact/comfortable automatically.
        */
       spacing: {
         'control-xs': '24px', // inline crumbs, revision button, tree "show more"
@@ -138,8 +150,8 @@ module.exports = {
         'control-md': '30px', // icon-only buttons, pane headers, list footer
         control: '32px', // default button / input / rail item
         'control-lg': '34px', // omnibar, modal inputs
-        row: '38px', // directory listing row
-        'row-tree': '27px', // tree node row
+        row: 'var(--row-height, 38px)', // directory listing row
+        'row-tree': 'var(--row-height-tree, 27px)', // tree node row
       },
       boxShadow: {
         'glow-accent': '0 0 18px var(--color-accent-glow, rgba(88, 166, 255, 0.4))',

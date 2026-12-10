@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { verifySvnVersion } from './verify-svn-binary-version.mjs';
 
 const target = process.argv[2] || `${process.platform}-${process.arch}`;
 const windows = target.startsWith('win32-');
@@ -48,11 +49,7 @@ const manifest = {
   },
 };
 
-if (!/^1\.14\.\d+$/.test(manifest.files.svn.version)) {
-  throw new Error(
-    `SVN reported ${manifest.files.svn.version}; expected the supported 1.14.x series.`
-  );
-}
+verifySvnVersion(manifest.files.svn.version, target);
 
 const output = join(root, 'binary-manifest.json');
 writeFileSync(output, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');

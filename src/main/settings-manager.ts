@@ -8,24 +8,37 @@
  * to the actual SVN command execution.
  *
  * SECURITY: Sensitive fields like proxy password are encrypted using
- * electron's safeStorage before being persisted to disk.
+ * electron's safeStorage before being persisted to disk. Legacy plaintext
+ * values found in pre-encryption settings files are migrated (re-encrypted)
+ * or scrubbed on first load — see migrateProxyPassword().
  */
 
 import { app, safeStorage } from 'electron';
-import { readFile, access, chmod } from 'fs/promises';
-import { accessSync, constants, existsSync, statSync } from 'fs';
-import { spawnSync } from 'child_process';
+import { readFile, access, chmod, stat } from 'fs/promises';
+import { constants } from 'fs';
+import { execFile } from 'child_process';
 import { join } from 'path';
 import type { AppSettings, SvnExecutionContext, ProxySettings } from '@shared/types';
-import { mergeDeep, mergeSettings } from '@shared/settings-defaults';
+import { mergeDeep, mergeSettings, DEFAULT_SETTINGS } from '@shared/settings-defaults';
+
+/**
+ * The connectionTimeout default before it was raised to 300s in the same
+ * release; a stored value of exactly this is migrated up on load.
+ */
+const LEGACY_CONNECTION_TIMEOUT = 30;
 import {
   KNOWN_DIFF_TOOL_ALIASES,
   KNOWN_MERGE_TOOL_ALIASES,
   validateExternalToolSetting,
 } from './utils/external-tool-validation';
-import { assertPathApprovedForIpc } from './utils/approved-paths';
+import { assertPathApprovedForIpcAsync } from './utils/approved-paths';
 import { writeSecureJson } from './utils/secure-json';
-import { isSecureStorageAvailable } from './utils/secure-storage';
+import {
+  ENCRYPTED_VALUE_PREFIX,
+  decryptSecret,
+  encryptSecret,
+  isSecureStorageAvailable,
+} from './utils/secure-storage';
 
 type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends Record<string, unknown> ? DeepPartial<T[K]> : T[K];
@@ -75,8 +88,19 @@ class SettingsManager {
       // Merge with defaults to ensure all fields exist
       this.settings = mergeSettings(stored.settings || stored);
 
+      // Custom template tools (#87) live in externalToolTemplates; their ids
+      // are valid tool selections wherever a diff/merge tool id is stored.
+      const templateIds = new Set(
+        (this.settings.externalToolTemplates ?? [])
+          .map((tool) => (typeof tool?.id === 'string' ? tool.id : ''))
+          .filter(Boolean)
+      );
       const safeToolId = (value: string, allowedAliases: ReadonlySet<string>) =>
-        allowedAliases.has(value.toLowerCase()) || value.startsWith('registered:') ? value : '';
+        allowedAliases.has(value.toLowerCase()) ||
+        value.startsWith('registered:') ||
+        templateIds.has(value)
+          ? value
+          : '';
       this.settings.diffMerge.externalDiffTool = safeToolId(
         this.settings.diffMerge.externalDiffTool,
         KNOWN_DIFF_TOOL_ALIASES
@@ -94,24 +118,85 @@ class SettingsManager {
         .filter((override) => override.diffTool || override.mergeTool);
       this.settings.customOpenWithTools = [];
 
-      // SECURITY: Decrypt proxy password if it exists and is encrypted
-      if (this.settings.proxySettings?.password) {
-        this.settings.proxySettings.password = this.decryptSensitiveValue(
-          this.settings.proxySettings.password
-        );
-      }
+      // SECURITY: Migrate or decrypt the proxy password (see method docs).
+      await this.migrateProxyPassword();
+      this.migrateLegacyConnectionTimeout();
     } catch {
       // File doesn't exist or parse error, use defaults
       this.settings = mergeSettings();
     }
   }
 
-  private validateSvnClientPath(path: string): void {
+  /**
+   * The connection timeout used to default to 30s, which is shorter than a
+   * legitimate `svn status` scan on large working copies — those operations
+   * were killed mid-flight on every refresh. Stored configs still pin the old
+   * default (deep merge keeps stored values over new defaults), so an exact
+   * legacy value is treated as "never customized" and bumped once. Values the
+   * user actually typed (anything ≠ 30) are left untouched. Idempotent: after
+   * the bump the stored value is 300 and never matches again.
+   */
+  private migrateLegacyConnectionTimeout(): void {
+    if (this.settings.connectionTimeout !== LEGACY_CONNECTION_TIMEOUT) return;
+    this.settings.connectionTimeout = DEFAULT_SETTINGS.connectionTimeout;
+  }
+
+  /**
+   * SECURITY: one-time migration of the persisted proxy password.
+   *
+   * Encrypted values (`enc:` + safeStorage base64) are decrypted into memory.
+   * Legacy plaintext values (written before OS encryption shipped) are kept
+   * for the session and the store is rewritten immediately so the plaintext
+   * copy disappears from disk. When encryption is unavailable the password
+   * cannot be preserved, so the rewrite scrubs it (fail closed) rather than
+   * re-persisting plaintext. Idempotent: after a successful rewrite the
+   * on-disk value is `enc:`-prefixed or empty, so this never fires twice.
+   * Crash safe: writes are atomic (temp file + rename), so a crash
+   * mid-migration either leaves the old file — and migration retries on the
+   * next launch — or the fully re-encrypted one. Undecryptable `enc:` values
+   * (e.g. keychain changed) are dropped from memory but left on disk, since
+   * ciphertext is not plaintext and the keychain may become readable again.
+   */
+  private async migrateProxyPassword(): Promise<void> {
+    const stored = this.settings.proxySettings?.password;
+    if (!stored) return;
+
+    if (stored.startsWith(ENCRYPTED_VALUE_PREFIX)) {
+      if (!this.encryptionAvailable) {
+        console.warn('[SECURITY] Dropping encrypted proxy password - encryption not available');
+        this.settings.proxySettings.password = '';
+        return;
+      }
+
+      const decrypted = decryptSecret(safeStorage, stored.slice(ENCRYPTED_VALUE_PREFIX.length));
+      if (decrypted === null) {
+        console.warn('[SECURITY] Dropping undecryptable proxy password (keychain changed?)');
+        this.settings.proxySettings.password = '';
+      } else {
+        this.settings.proxySettings.password = decrypted;
+      }
+      return;
+    }
+
+    if (this.encryptionAvailable) {
+      console.warn('[SECURITY] Migrating legacy plaintext proxy password to OS-encrypted storage');
+      // Keep the plaintext in memory; the save below re-encrypts it.
+    } else {
+      console.warn('[SECURITY] Scrubbing legacy plaintext proxy password - encryption unavailable');
+      this.settings.proxySettings.password = '';
+    }
+    await this.save();
+  }
+
+  private async validateSvnClientPath(path: string): Promise<void> {
     const trimmedPath = path.trim();
     this.validatedSvnClient = null;
     if (!trimmedPath) return;
 
-    const approvedPath = assertPathApprovedForIpc(trimmedPath, 'Custom SVN client selection');
+    const approvedPath = await assertPathApprovedForIpcAsync(
+      trimmedPath,
+      'Custom SVN client selection'
+    );
 
     if (/\.(?:cmd|bat|ps1|vbs|js|mjs|cjs|py|pl|rb|sh)$/i.test(approvedPath)) {
       throw new Error(
@@ -119,29 +204,33 @@ class SettingsManager {
       );
     }
 
-    if (!existsSync(approvedPath)) {
+    let stats;
+    try {
+      stats = await stat(approvedPath);
+    } catch {
       throw new Error('Custom SVN client path does not exist.');
     }
-
-    const stats = statSync(approvedPath);
     if (!stats.isFile()) {
       throw new Error('Custom SVN client path must point to an executable file.');
     }
     if (process.platform !== 'win32') {
       try {
-        accessSync(approvedPath, constants.X_OK);
+        await access(approvedPath, constants.X_OK);
       } catch {
         throw new Error('Custom SVN client path is not executable.');
       }
     }
 
-    const version = spawnSync(approvedPath, ['--version', '--quiet'], {
-      timeout: 3000,
-      windowsHide: true,
-      encoding: 'utf-8',
-    });
-
-    if (version.error || version.status !== 0) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          approvedPath,
+          ['--version', '--quiet'],
+          { timeout: 3000, windowsHide: true, encoding: 'utf-8' },
+          (error) => (error ? reject(error) : resolve())
+        );
+      });
+    } catch {
       throw new Error('Custom SVN client path did not run `svn --version --quiet` successfully.');
     }
 
@@ -152,21 +241,30 @@ class SettingsManager {
     };
   }
 
-  private isSvnClientValidationCurrent(path: string): boolean {
+  private async isSvnClientValidationCurrent(path: string): Promise<boolean> {
     const cached = this.validatedSvnClient;
     if (!cached || cached.path !== path) return false;
     try {
-      const stats = statSync(path);
+      const stats = await stat(path);
       return stats.isFile() && stats.size === cached.size && stats.mtimeMs === cached.modifiedAt;
     } catch {
       return false;
     }
   }
 
-  private validateLogCacheSettings(path?: string, maxSize?: number): void {
+  private async validateLogCacheSettings(path?: string, maxSize?: number): Promise<void> {
     if (path !== undefined && path.trim()) {
-      const approvedPath = assertPathApprovedForIpc(path.trim(), 'Custom SVN cache storage');
-      if (!existsSync(approvedPath) || !statSync(approvedPath).isDirectory()) {
+      const approvedPath = await assertPathApprovedForIpcAsync(
+        path.trim(),
+        'Custom SVN cache storage'
+      );
+      let isDirectory = false;
+      try {
+        isDirectory = (await stat(approvedPath)).isDirectory();
+      } catch {
+        // Report the same user-facing validation error for missing paths.
+      }
+      if (!isDirectory) {
         throw new Error('Custom SVN cache storage must be an existing directory.');
       }
     }
@@ -234,54 +332,20 @@ class SettingsManager {
   }
 
   /**
-   * Encrypt a sensitive value using safeStorage.
+   * Encrypt a sensitive value using safeStorage (via the secure-storage util).
    */
   private encryptSensitiveValue(value: string): string {
     if (!value) return value;
 
-    if (!this.encryptionAvailable) {
-      console.warn('[SECURITY] Cannot encrypt sensitive value - encryption not available');
-      return '';
-    }
-
-    try {
-      const encrypted = safeStorage.encryptString(value);
-      return `enc:${encrypted.toString('base64')}`;
-    } catch (error) {
-      console.error('[SettingsManager] Failed to encrypt value:', error);
+    const encrypted = encryptSecret(safeStorage, value);
+    if (encrypted === null) {
+      console.error('[SettingsManager] Failed to encrypt sensitive value');
       // Never turn an OS keychain failure into plaintext persistence. The
       // in-memory value remains available for the current session, but the
       // durable settings copy must fail closed.
       return '';
     }
-  }
-
-  /**
-   * Decrypt a sensitive value that was encrypted with safeStorage
-   * Returns the original value if decryption fails or value wasn't encrypted
-   */
-  private decryptSensitiveValue(value: string): string {
-    if (!value) return value;
-
-    // Check if this is an encrypted value (prefixed with 'enc:')
-    if (!value.startsWith('enc:')) {
-      console.warn('[SECURITY] Dropping plaintext sensitive value from settings');
-      return '';
-    }
-
-    if (!this.encryptionAvailable) {
-      console.warn('[SECURITY] Cannot decrypt proxy password - encryption not available');
-      return ''; // Return empty - user will need to re-enter
-    }
-
-    try {
-      const encryptedBase64 = value.substring(4); // Remove 'enc:' prefix
-      const buffer = Buffer.from(encryptedBase64, 'base64');
-      return safeStorage.decryptString(buffer);
-    } catch (error) {
-      console.error('[SettingsManager] Failed to decrypt value:', error);
-      return ''; // Return empty on decryption failure - user will need to re-enter
-    }
+    return `${ENCRYPTED_VALUE_PREFIX}${encrypted}`;
   }
 
   /**
@@ -312,12 +376,25 @@ class SettingsManager {
     await this.loadPromise;
 
     if (updates.svnClientPath !== undefined) {
-      this.validateSvnClientPath(updates.svnClientPath);
+      await this.validateSvnClientPath(updates.svnClientPath);
     }
-    this.validateLogCacheSettings(updates.logCachePath, updates.maxLogCacheSize);
+    await this.validateLogCacheSettings(updates.logCachePath, updates.maxLogCacheSize);
+
+    // Tool selections may reference registry tools ('registered:…') or custom
+    // template tools by their externalToolTemplates id (#87). Ownership and
+    // role are verified at launch time, not here.
+    const templateIds = new Set(
+      [
+        ...(this.settings.externalToolTemplates ?? []).map((tool) => tool?.id),
+        ...(updates.externalToolTemplates ?? []).map((tool) => tool?.id),
+      ].filter((id): id is string => typeof id === 'string' && id.length > 0)
+    );
+    const isAllowedExternalToolId = (value: string): boolean =>
+      value.startsWith('registered:') || templateIds.has(value);
+
     if (updates.diffMerge?.externalDiffTool !== undefined) {
-      if (updates.diffMerge.externalDiffTool.startsWith('registered:')) {
-        // Registry ownership and role are checked when the tool is launched.
+      if (isAllowedExternalToolId(updates.diffMerge.externalDiffTool)) {
+        // Registry/template ownership and role are checked when the tool is launched.
       } else {
         validateExternalToolSetting(
           updates.diffMerge.externalDiffTool,
@@ -327,8 +404,8 @@ class SettingsManager {
       }
     }
     if (updates.diffMerge?.externalMergeTool !== undefined) {
-      if (updates.diffMerge.externalMergeTool.startsWith('registered:')) {
-        // Registry ownership and role are checked when the tool is launched.
+      if (isAllowedExternalToolId(updates.diffMerge.externalMergeTool)) {
+        // Registry/template ownership and role are checked when the tool is launched.
       } else {
         validateExternalToolSetting(
           updates.diffMerge.externalMergeTool,
@@ -340,18 +417,22 @@ class SettingsManager {
     if (updates.diffMerge?.externalToolOverrides !== undefined) {
       for (const override of updates.diffMerge.externalToolOverrides) {
         if (override.diffTool !== undefined) {
-          validateExternalToolSetting(
-            override.diffTool,
-            `Diff tool override for ${override.extension || 'extension'}`,
-            KNOWN_DIFF_TOOL_ALIASES
-          );
+          if (!isAllowedExternalToolId(override.diffTool)) {
+            validateExternalToolSetting(
+              override.diffTool,
+              `Diff tool override for ${override.extension || 'extension'}`,
+              KNOWN_DIFF_TOOL_ALIASES
+            );
+          }
         }
         if (override.mergeTool !== undefined) {
-          validateExternalToolSetting(
-            override.mergeTool,
-            `Merge tool override for ${override.extension || 'extension'}`,
-            KNOWN_MERGE_TOOL_ALIASES
-          );
+          if (!isAllowedExternalToolId(override.mergeTool)) {
+            validateExternalToolSetting(
+              override.mergeTool,
+              `Merge tool override for ${override.extension || 'extension'}`,
+              KNOWN_MERGE_TOOL_ALIASES
+            );
+          }
         }
       }
     }
@@ -387,24 +468,33 @@ class SettingsManager {
    */
   getSvnClientPath(): string {
     if (this.settings.svnClientPath && this.settings.svnClientPath.trim()) {
-      try {
-        const approvedPath = assertPathApprovedForIpc(
-          this.settings.svnClientPath.trim(),
-          'Custom SVN client selection'
-        );
-        if (!this.isSvnClientValidationCurrent(approvedPath)) {
-          this.validateSvnClientPath(approvedPath);
-        }
-        return approvedPath;
-      } catch (error) {
-        console.warn(
-          '[SECURITY] Ignoring invalid custom SVN client path:',
-          (error as Error).message
-        );
-      }
+      // Only return an already validated value. Disk validation belongs to the
+      // asynchronous resolver; this accessor must remain free of filesystem I/O.
+      if (this.validatedSvnClient?.path === this.settings.svnClientPath.trim())
+        return this.validatedSvnClient.path;
     }
     // Default to system SVN
     return process.platform === 'win32' ? 'svn.exe' : 'svn';
+  }
+
+  /** Resolve and validate the configured executable without blocking Electron. */
+  async resolveSvnClientPath(): Promise<string> {
+    const configuredPath = this.settings.svnClientPath?.trim();
+    if (!configuredPath) return this.getSvnClientPath();
+
+    try {
+      const approvedPath = await assertPathApprovedForIpcAsync(
+        configuredPath,
+        'Custom SVN client selection'
+      );
+      if (!(await this.isSvnClientValidationCurrent(approvedPath))) {
+        await this.validateSvnClientPath(approvedPath);
+      }
+      return approvedPath;
+    } catch (error) {
+      console.warn('[SECURITY] Ignoring invalid custom SVN client path:', (error as Error).message);
+      return process.platform === 'win32' ? 'svn.exe' : 'svn';
+    }
   }
 
   /**

@@ -7,7 +7,8 @@ import { runSvnText } from './svn-executor';
 import { runSerializedWorkingCopyMutation } from './svn-mutation-queue';
 import { getNetworkOptionsForWorkingCopyPath } from './svn-network-context';
 import { runSvnOperationWithProgress } from './svn-progress';
-import { validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import { runWithSvnTargets, validateSvnTargets } from '../utils/svn-targets';
+import { dirname, resolve } from 'node:path';
 
 async function getHooksForWorkingCopy(workingCopyPath: string): Promise<HookScript[]> {
   try {
@@ -28,18 +29,21 @@ function sanitizeCommitMessage(message: string): string {
 
 export async function commit(
   paths: string[],
-  message: string
+  message: string,
+  unversionedPaths: string[] = []
 ): Promise<{ success: boolean; revision?: SvnOperationRevision; error?: string }> {
   validateSvnTargets(paths, 'Commit target');
+  validateUnversionedCommitTargets(paths, unversionedPaths);
   const workingCopyPath = paths[0];
   return runSerializedWorkingCopyMutation(workingCopyPath, async () => {
-    return commitUnserialized(paths, message);
+    return commitUnserialized(paths, message, unversionedPaths);
   });
 }
 
 async function commitUnserialized(
   paths: string[],
-  message: string
+  message: string,
+  unversionedPaths: string[]
 ): Promise<{ success: boolean; revision?: SvnOperationRevision; error?: string }> {
   const workingCopyPath = paths[0];
   const cleanMessage = sanitizeCommitMessage(message);
@@ -69,10 +73,11 @@ async function commitUnserialized(
     };
   }
 
+  await addUnversionedCommitTargets(unversionedPaths);
+
   const networkOptions = await getNetworkOptionsForWorkingCopyPath(workingCopyPath);
-  const output = await runSvnText(
-    withSvnTargets(['commit', '-m', cleanMessage], paths),
-    networkOptions
+  const output = await runWithSvnTargets(['commit', '-m', cleanMessage], paths, (args) =>
+    runSvnText(args, networkOptions)
   );
   const match = output.match(/Committed revision (\d+)\./);
   const result = {
@@ -94,7 +99,8 @@ export async function commitWithProgress(
   event: IpcMainInvokeEvent,
   operationId: string,
   paths: string[],
-  message: string
+  message: string,
+  unversionedPaths: string[] = []
 ): Promise<{
   success: boolean;
   revision: SvnOperationRevision;
@@ -102,9 +108,10 @@ export async function commitWithProgress(
   output?: string;
 }> {
   validateSvnTargets(paths, 'Commit target');
+  validateUnversionedCommitTargets(paths, unversionedPaths);
   const workingCopyPath = paths[0];
   return runSerializedWorkingCopyMutation(workingCopyPath, async () =>
-    commitWithProgressUnserialized(event, operationId, paths, message)
+    commitWithProgressUnserialized(event, operationId, paths, message, unversionedPaths)
   );
 }
 
@@ -112,7 +119,8 @@ async function commitWithProgressUnserialized(
   event: IpcMainInvokeEvent,
   operationId: string,
   paths: string[],
-  message: string
+  message: string,
+  unversionedPaths: string[]
 ): Promise<{
   success: boolean;
   revision: SvnOperationRevision;
@@ -149,13 +157,11 @@ async function commitWithProgressUnserialized(
     };
   }
 
+  await addUnversionedCommitTargets(unversionedPaths);
+
   const networkOptions = await getNetworkOptionsForWorkingCopyPath(workingCopyPath);
-  const result = await runSvnOperationWithProgress(
-    event,
-    operationId,
-    'commit',
-    withSvnTargets(['commit', '-m', cleanMessage], paths),
-    networkOptions
+  const result = await runWithSvnTargets(['commit', '-m', cleanMessage], paths, (args) =>
+    runSvnOperationWithProgress(event, operationId, 'commit', args, networkOptions)
   );
 
   if (result.success) {
@@ -168,4 +174,35 @@ async function commitWithProgressUnserialized(
   }
 
   return result;
+}
+
+function validateUnversionedCommitTargets(paths: string[], unversionedPaths: string[]): void {
+  if (unversionedPaths.length > 0) {
+    validateSvnTargets(unversionedPaths, 'Unversioned commit target');
+  }
+  const selected = new Set(paths);
+  if (unversionedPaths.some((path) => !selected.has(path))) {
+    throw new Error('Every unversioned commit target must also be selected for commit.');
+  }
+}
+
+function topLevelTargets(paths: string[]): string[] {
+  const resolved = paths.map((path) => {
+    const absolute = resolve(path);
+    return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+  });
+  const selected = new Set(resolved);
+  return paths.filter((_, index) => {
+    let child = resolved[index];
+    for (let parent = dirname(child); parent !== child; parent = dirname(child)) {
+      if (selected.has(parent)) return false;
+      child = parent;
+    }
+    return true;
+  });
+}
+
+async function addUnversionedCommitTargets(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  await runWithSvnTargets(['add', '--parents'], topLevelTargets(paths), runSvnText);
 }

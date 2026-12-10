@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { X, FileInput, FolderOpen, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
+import { FileInput, FolderOpen, AlertCircle, CheckCircle, Loader2, Layers } from 'lucide-react';
+import { PatchHubDialog } from './PatchHubDialog';
+import { DialogBase } from './DialogBase';
 
 interface ApplyPatchDialogProps {
   isOpen: boolean;
@@ -24,6 +26,7 @@ export function ApplyPatchDialog({
   const [reverse, setReverse] = useState(false);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [stripCount, setStripCount] = useState(0);
+  const [hubOpen, setHubOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -144,19 +147,30 @@ export function ApplyPatchDialog({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal w-[600px]" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="modal-header">
-          <h2 className="modal-title">
+    <>
+      <DialogBase
+        isOpen={isOpen}
+        onClose={onClose}
+        dialogId="apply-patch"
+        title={
+          <span className="flex items-center gap-2">
             <FileInput className="w-5 h-5 text-accent" />
             Apply Patch
-          </h2>
-          <button onClick={onClose} className="btn-icon-sm">
-            <X className="w-4 h-4" />
+          </span>
+        }
+        headerExtras={
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setHubOpen(true)}
+            title="Open the Patch Hub (created patches, conflict preview, reject recovery)"
+          >
+            <Layers className="w-4 h-4" />
+            Patch Hub…
           </button>
-        </div>
-
+        }
+        className="w-[600px]"
+      >
         {/* Content */}
         <div className="modal-body space-y-4">
           {success ? (
@@ -328,7 +342,15 @@ export function ApplyPatchDialog({
             )}
           </div>
         )}
-      </div>
-    </div>
+      </DialogBase>
+      {hubOpen && (
+        <PatchHubDialog
+          isOpen={hubOpen}
+          onClose={() => setHubOpen(false)}
+          workingCopyPath={targetPath}
+          onComplete={onComplete}
+        />
+      )}
+    </>
   );
 }

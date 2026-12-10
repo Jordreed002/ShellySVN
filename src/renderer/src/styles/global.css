@@ -42,9 +42,8 @@
 /*
  * ShellySVN design tokens.
  *
- * Palette: the original GitHub-style dark blue base and blue accent are kept.
- * The redesign adds depth (glass surfaces, layered shadows), organic radii, and
- * motion — without recoloring the app.
+ * Neutral workspace surfaces and restrained blue selection. Spacing and
+ * hairline borders define the hierarchy; overlays stay opaque and readable.
  *
  * Colors are stored as space-separated RGB triplets so Tailwind's
  * `rgb(var(--x) / <alpha-value>)` opacity utilities keep working.
@@ -71,18 +70,24 @@
   --font-mono:
     'JetBrains Mono', 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, 'Fira Code',
     Consolas, Monaco, monospace;
-  --font-size-base: 13.5px;
+  --font-size-base: 13px;
   --line-height-base: 1.5;
-  --font-size-9-5: 9.5px;
-  --font-size-10: 10px;
-  --font-size-10-5: 10.5px;
+  /*
+   * Root font scale (settings.appearance fontScale — 0.85 / 1 / 1.1 / 1.25).
+   * Applied by useVisualSettings as both this variable and a percentage
+   * font-size on the root element, so rem-based utilities scale app-wide.
+   */
+  --font-scale: 1;
+  --font-size-9-5: 11px;
+  --font-size-10: 11px;
+  --font-size-10-5: 11px;
   --font-size-11: 11px;
   --font-size-11-5: 11.5px;
   --font-size-12: 12px;
   --font-size-12-5: 12.5px;
   --font-size-13: 13px;
-  --tracking-eyebrow: 0.13em;
-  --tracking-caps: 0.08em;
+  --tracking-eyebrow: 0.02em;
+  --tracking-caps: 0.04em;
 
   /* Radius scale — Tailwind equivalents are `rounded-4` … `rounded-14`, `rounded-pill`. */
   --radius-4: 4px;
@@ -102,52 +107,72 @@
   --control-height-md: 30px;
   --control-height: 32px;
   --control-height-lg: 34px;
+  /*
+   * Row metrics — density (settings density: compact/comfortable) overrides
+   * these via the `.density-*` classes below. `--row-pad-y` is the vertical
+   * padding for central row classes (`.file-row`, `.tree-item`).
+   */
   --row-height: 38px;
   --row-height-tree: 27px;
+  --row-pad-y: 8px;
 
   /* Surfaces — recessed (sunk) < canvas (bg) < panel < fill < raised */
-  --color-bg-rgb: 13 17 23;
-  --color-bg-sunk-rgb: 10 14 20;
-  --color-bg-secondary-rgb: 22 27 34;
-  --color-bg-tertiary-rgb: 33 38 45;
-  --color-bg-elevated-rgb: 48 54 61;
-  --color-bg: rgb(13 17 23);
-  --color-bg-sunk: rgb(10 14 20);
-  --color-bg-secondary: rgb(22 27 34);
-  --color-bg-tertiary: rgb(33 38 45);
-  --color-bg-elevated: rgb(48 54 61);
+  --color-bg-rgb: 24 25 27;
+  --color-bg-sunk-rgb: 19 20 22;
+  --color-bg-secondary-rgb: 29 30 33;
+  --color-bg-tertiary-rgb: 37 38 42;
+  --color-bg-elevated-rgb: 43 44 49;
+  --color-bg: rgb(24 25 27);
+  --color-bg-sunk: rgb(19 20 22);
+  --color-bg-secondary: rgb(29 30 33);
+  --color-bg-tertiary: rgb(37 38 42);
+  --color-bg-elevated: rgb(43 44 49);
 
-  /* Glass surface (translucent + blur) */
-  --surface-glass: rgba(33, 38, 45, 0.72);
-  --surface-glass-strong: rgba(22, 27, 34, 0.9);
+  /* Legacy surface aliases, now opaque. */
+  --surface-glass: rgb(29 30 33);
+  --surface-glass-strong: rgb(29 30 33);
 
   /* Borders — muted (hairline) < default < strong (control outline) */
-  --color-border-rgb: 37 45 56;
-  --color-border-muted-rgb: 28 35 44;
-  --color-border-strong-rgb: 58 68 83;
-  --color-border: rgb(37 45 56);
-  --color-border-muted: rgb(28 35 44);
-  --color-border-strong: rgb(58 68 83);
+  --color-border-rgb: 48 49 55;
+  --color-border-muted-rgb: 39 40 45;
+  --color-border-strong-rgb: 77 79 88;
+  --color-border: rgb(48 49 55);
+  --color-border-muted: rgb(39 40 45);
+  --color-border-strong: rgb(77 79 88);
 
-  /* Text */
-  --color-text-rgb: 230 237 243;
-  --color-text-secondary-rgb: 154 164 176;
-  --color-text-muted-rgb: 114 125 138;
-  --color-text-faint-rgb: 77 88 102;
-  --color-text: rgb(230 237 243);
-  --color-text-secondary: rgb(154 164 176);
-  --color-text-muted: rgb(114 125 138);
-  --color-text-faint: rgb(77 88 102);
+  /*
+   * Text — muted/faint tuned so every tier clears WCAG AA 4.5:1 on the dark
+   * surfaces it actually sits on (secondary/tertiary/glass composites), not
+   * just the canvas. Faint remains the quietest tier but is no longer
+   * sub-AA decorative grey.
+   */
+  --color-text-rgb: 238 239 241;
+  --color-text-secondary-rgb: 187 189 197;
+  --color-text-muted-rgb: 165 168 179;
+  --color-text-faint-rgb: 158 161 172;
+  --color-text: rgb(238 239 241);
+  --color-text-secondary: rgb(187 189 197);
+  --color-text-muted: rgb(165 168 179);
+  --color-text-faint: rgb(158 161 172);
 
-  /* Accent — original blue (user-customizable) */
-  --color-accent-rgb: 88 166 255;
+  /*
+   * Accent — original blue (user-customizable). The tokens resolve through
+   * indirection vars so the runtime (lib/appearance.ts) can derive per-theme
+   * shades from one user-chosen base: light renders the base as-is, dark lifts
+   * it (+12% brightness) so accent TEXT clears AA on dark surfaces, and solid
+   * fills (buttons, active menu items) use a slightly deepened shade so their
+   * white labels clear AA in both themes. Fallbacks are the stylesheet
+   * defaults used before settings load (or when no accent is set).
+   */
+  --color-accent-rgb: var(--color-accent-base-rgb, 88 166 255);
   --color-accent-hover-rgb: 132 192 255;
   --color-accent-muted-rgb: 56 139 253;
-  --color-accent-soft-rgb: 88 166 255;
-  --color-accent-glow: rgba(88, 166, 255, 0.4);
-  --color-accent: rgb(88 166 255);
+  --color-accent-soft-rgb: var(--color-accent-base-rgb, 88 166 255);
+  --color-accent-glow: transparent;
+  --color-accent: rgb(var(--color-accent-rgb));
   --color-accent-hover: rgb(132 192 255);
   --color-accent-muted: rgb(56 139 253);
+  --color-accent-fill-rgb: var(--color-accent-fill-base-rgb, 56 139 253);
 
   /* SVN Status Colors */
   --color-svn-normal-rgb: 63 185 80;
@@ -187,51 +212,51 @@
   --color-info: rgb(88 166 255);
 
   /* Layered shadows — soft ambient + key light */
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.3);
-  --shadow-panel: 0 4px 14px -4px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.45);
+  --shadow-card: none;
+  --shadow-panel: 0 2px 8px rgb(0 0 0 / 0.16);
   --shadow-overlay: 0 26px 60px -18px rgba(0, 0, 0, 0.8), 0 6px 18px -8px rgba(0, 0, 0, 0.55);
 }
 
 /* Light theme */
 :root.light {
-  /* Canvas is a soft grey, raised panels are white — the prototype's ramp. */
-  --color-bg-rgb: 246 247 249;
-  --color-bg-sunk-rgb: 230 234 240;
-  --color-bg-secondary-rgb: 255 255 255;
-  --color-bg-tertiary-rgb: 238 240 244;
+  /* White canvas with a soft grey navigation surface. */
+  --color-bg-rgb: 252 252 253;
+  --color-bg-sunk-rgb: 243 244 246;
+  --color-bg-secondary-rgb: 247 248 250;
+  --color-bg-tertiary-rgb: 237 238 241;
   --color-bg-elevated-rgb: 255 255 255;
-  --color-bg: rgb(246 247 249);
-  --color-bg-sunk: rgb(230 234 240);
-  --color-bg-secondary: rgb(255 255 255);
-  --color-bg-tertiary: rgb(238 240 244);
+  --color-bg: rgb(252 252 253);
+  --color-bg-sunk: rgb(243 244 246);
+  --color-bg-secondary: rgb(247 248 250);
+  --color-bg-tertiary: rgb(237 238 241);
   --color-bg-elevated: rgb(255 255 255);
 
-  --surface-glass: rgba(255, 255, 255, 0.72);
-  --surface-glass-strong: rgba(251, 252, 253, 0.92);
+  --surface-glass: rgb(255 255 255);
+  --surface-glass-strong: rgb(255 255 255);
 
-  --color-border-rgb: 224 228 234;
-  --color-border-muted-rgb: 236 239 243;
-  --color-border-strong-rgb: 207 213 222;
-  --color-border: rgb(224 228 234);
-  --color-border-muted: rgb(236 239 243);
-  --color-border-strong: rgb(207 213 222);
+  --color-border-rgb: 222 224 230;
+  --color-border-muted-rgb: 234 235 239;
+  --color-border-strong-rgb: 160 164 176;
+  --color-border: rgb(222 224 230);
+  --color-border-muted: rgb(234 235 239);
+  --color-border-strong: rgb(160 164 176);
 
-  --color-text-rgb: 22 26 32;
-  --color-text-secondary-rgb: 89 97 110;
-  --color-text-muted-rgb: 138 145 157;
-  --color-text-faint-rgb: 178 184 194;
-  --color-text: rgb(22 26 32);
-  --color-text-secondary: rgb(89 97 110);
-  --color-text-muted: rgb(138 145 157);
-  --color-text-faint: rgb(178 184 194);
+  --color-text-rgb: 33 34 40;
+  --color-text-secondary-rgb: 79 82 94;
+  --color-text-muted-rgb: 100 104 117;
+  --color-text-faint-rgb: 103 107 120;
+  --color-text: rgb(33 34 40);
+  --color-text-secondary: rgb(79 82 94);
+  --color-text-muted: rgb(100 104 117);
+  --color-text-faint: rgb(103 107 120);
 
   /* Accent darkens in light so white-on-accent text stays legible */
-  --color-accent-rgb: 37 99 201;
+  --color-accent-rgb: var(--color-accent-base-rgb, 37 99 201);
   --color-accent-hover-rgb: 28 79 165;
   --color-accent-muted-rgb: 26 70 145;
-  --color-accent-soft-rgb: 37 99 201;
-  --color-accent-glow: rgba(37, 99, 201, 0.25);
-  --color-accent: rgb(37 99 201);
+  --color-accent-soft-rgb: var(--color-accent-base-rgb, 37 99 201);
+  --color-accent-glow: transparent;
+  --color-accent: rgb(var(--color-accent-rgb));
   --color-accent-hover: rgb(28 79 165);
   --color-accent-muted: rgb(26 70 145);
 
@@ -270,44 +295,202 @@
   --color-error: rgb(187 58 52);
   --color-info: rgb(37 99 201);
 
-  --shadow-card: 0 1px 2px rgba(22, 26, 32, 0.06);
+  --shadow-card: none;
   --shadow-panel: 0 4px 14px -4px rgba(22, 26, 32, 0.12), 0 1px 3px rgba(22, 26, 32, 0.06);
   --shadow-overlay: 0 26px 60px -18px rgba(22, 26, 32, 0.3), 0 6px 18px -8px rgba(22, 26, 32, 0.14);
 }
 
 /* Dark theme (explicit — mirrors :root defaults) */
 :root.dark {
-  --color-bg-rgb: 13 17 23;
-  --color-bg-sunk-rgb: 10 14 20;
-  --color-bg-secondary-rgb: 22 27 34;
-  --color-bg-tertiary-rgb: 33 38 45;
-  --color-bg-elevated-rgb: 48 54 61;
-  --color-bg: rgb(13 17 23);
-  --color-bg-sunk: rgb(10 14 20);
-  --color-bg-secondary: rgb(22 27 34);
-  --color-bg-tertiary: rgb(33 38 45);
-  --color-bg-elevated: rgb(48 54 61);
+  --color-bg-rgb: 24 25 27;
+  --color-bg-sunk-rgb: 19 20 22;
+  --color-bg-secondary-rgb: 29 30 33;
+  --color-bg-tertiary-rgb: 37 38 42;
+  --color-bg-elevated-rgb: 43 44 49;
+  --color-bg: rgb(24 25 27);
+  --color-bg-sunk: rgb(19 20 22);
+  --color-bg-secondary: rgb(29 30 33);
+  --color-bg-tertiary: rgb(37 38 42);
+  --color-bg-elevated: rgb(43 44 49);
 
-  --surface-glass: rgba(33, 38, 45, 0.72);
-  --surface-glass-strong: rgba(22, 27, 34, 0.9);
+  --surface-glass: rgb(29 30 33);
+  --surface-glass-strong: rgb(29 30 33);
 
-  --color-border-rgb: 37 45 56;
-  --color-border-muted-rgb: 28 35 44;
-  --color-border-strong-rgb: 58 68 83;
-  --color-border: rgb(37 45 56);
-  --color-border-muted: rgb(28 35 44);
-  --color-border-strong: rgb(58 68 83);
+  --color-border-rgb: 48 49 55;
+  --color-border-muted-rgb: 39 40 45;
+  --color-border-strong-rgb: 77 79 88;
+  --color-border: rgb(48 49 55);
+  --color-border-muted: rgb(39 40 45);
+  --color-border-strong: rgb(77 79 88);
 
-  --color-text-rgb: 230 237 243;
-  --color-text-secondary-rgb: 154 164 176;
-  --color-text-muted-rgb: 114 125 138;
-  --color-text-faint-rgb: 77 88 102;
-  --color-text: rgb(230 237 243);
-  --color-text-secondary: rgb(154 164 176);
-  --color-text-muted: rgb(114 125 138);
-  --color-text-faint: rgb(77 88 102);
+  --color-text-rgb: 238 239 241;
+  --color-text-secondary-rgb: 187 189 197;
+  --color-text-muted-rgb: 165 168 179;
+  --color-text-faint-rgb: 158 161 172;
+  --color-text: rgb(238 239 241);
+  --color-text-secondary: rgb(187 189 197);
+  --color-text-muted: rgb(165 168 179);
+  --color-text-faint: rgb(158 161 172);
 
-  --color-accent-glow: rgba(88, 166, 255, 0.4);
+  --color-accent-glow: transparent;
+
+  /*
+   * Dark theme lifts the accent for text-token usage (see the accent comment
+   * in :root above): the raw base is tuned for light surfaces, so accent TEXT
+   * on dark surfaces resolves to the +12% variant the runtime derives. Solid
+   * accent fills keep the deepened base shade via --color-accent-fill-rgb
+   * inherited from :root so white labels stay ≥4.5:1.
+   */
+  --color-accent-rgb: var(--color-accent-dark-rgb, 132 192 255);
+}
+
+/*
+ * Density — toggled on the document root by useVisualSettings /
+ * SettingsPreviewContext from `settings.density`. The comfortable values are
+ * the historical defaults (identical to :root above), so nothing changes
+ * visually until compact is chosen. Anything sized with `h-row` /
+ * `h-row-tree` (Tailwind spacing tokens read these variables) or padded with
+ * `--row-pad-y` (`.file-row`, `.tree-item`) follows automatically.
+ */
+.density-comfortable {
+  --row-height: 38px;
+  --row-height-tree: 27px;
+  --row-pad-y: 8px;
+}
+
+.density-compact {
+  --row-height: 32px;
+  --row-height-tree: 23px;
+  --row-pad-y: 4px;
+}
+
+/*
+ * High-contrast mode — `.high-contrast` on the document root, toggled by
+ * useVisualSettings from `settings.highContrast` ('system' follows the OS
+ * `prefers-contrast: more` hint via matchMedia, exactly like the theme).
+ *
+ * Only tokens that carry meaning are overridden: opaque surfaces (translucent
+ * glass muddies contrast), a brighter border ramp, a text ramp pulled toward
+ * full white, and a status palette whose amber/orange/red cluster is pushed
+ * apart so SVN states stay distinguishable.
+ *
+ * Cascade note: these blocks sit AFTER :root/:root.light/:root.dark on
+ * purpose — :root.high-contrast ties :root.light on specificity, so source
+ * order decides, and :root.light.high-contrast outranks both for the
+ * light-theme combination.
+ */
+:root.high-contrast {
+  --surface-glass: rgb(13 17 23);
+  --surface-glass-strong: rgb(13 17 23);
+
+  --color-border-muted-rgb: 74 86 102;
+  --color-border-rgb: 100 115 133;
+  --color-border-strong-rgb: 148 165 188;
+  --color-border-muted: rgb(74 86 102);
+  --color-border: rgb(100 115 133);
+  --color-border-strong: rgb(148 165 188);
+
+  --color-text-secondary-rgb: 199 208 219;
+  --color-text-muted-rgb: 172 183 196;
+  --color-text-faint-rgb: 146 158 172;
+  --color-text-secondary: rgb(199 208 219);
+  --color-text-muted: rgb(172 183 196);
+  --color-text-faint: rgb(146 158 172);
+
+  --color-svn-normal-rgb: 87 227 104;
+  --color-svn-added-rgb: 87 227 104;
+  --color-svn-modified-rgb: 255 187 0;
+  --color-svn-deleted-rgb: 255 99 92;
+  --color-svn-conflict-rgb: 255 86 84;
+  --color-svn-unversioned-rgb: 170 182 196;
+  --color-svn-missing-rgb: 255 120 110;
+  --color-svn-replaced-rgb: 185 136 255;
+  --color-svn-external-rgb: 84 224 236;
+  --color-svn-ignored-rgb: 146 158 172;
+  --color-svn-obstructed-rgb: 255 140 66;
+  --color-svn-normal: rgb(87 227 104);
+  --color-svn-added: rgb(87 227 104);
+  --color-svn-modified: rgb(255 187 0);
+  --color-svn-deleted: rgb(255 99 92);
+  --color-svn-conflict: rgb(255 86 84);
+  --color-svn-unversioned: rgb(170 182 196);
+  --color-svn-missing: rgb(255 120 110);
+  --color-svn-replaced: rgb(185 136 255);
+  --color-svn-external: rgb(84 224 236);
+  --color-svn-ignored: rgb(146 158 172);
+  --color-svn-obstructed: rgb(255 140 66);
+
+  --color-success-rgb: 87 227 104;
+  --color-success-glow: rgba(87, 227, 104, 0.5);
+  --color-warning-rgb: 255 187 0;
+  --color-warning-glow: rgba(255, 187, 0, 0.5);
+  --color-error-rgb: 255 99 92;
+  --color-error-glow: rgba(255, 99, 92, 0.5);
+  --color-info-rgb: 120 180 255;
+  --color-success: rgb(87 227 104);
+  --color-warning: rgb(255 187 0);
+  --color-error: rgb(255 99 92);
+  --color-info: rgb(120 180 255);
+}
+
+:root.light.high-contrast {
+  --surface-glass: rgb(255 255 255);
+  --surface-glass-strong: rgb(255 255 255);
+
+  --color-border-muted-rgb: 167 174 186;
+  --color-border-rgb: 122 131 146;
+  --color-border-strong-rgb: 68 78 94;
+  --color-border-muted: rgb(167 174 186);
+  --color-border: rgb(122 131 146);
+  --color-border-strong: rgb(68 78 94);
+
+  --color-text-secondary-rgb: 43 50 62;
+  --color-text-muted-rgb: 62 71 85;
+  --color-text-faint-rgb: 88 98 114;
+  --color-text-secondary: rgb(43 50 62);
+  --color-text-muted: rgb(62 71 85);
+  --color-text-faint: rgb(88 98 114);
+
+  --color-svn-normal-rgb: 15 122 45;
+  --color-svn-added-rgb: 15 122 45;
+  --color-svn-modified-rgb: 174 92 0;
+  --color-svn-deleted-rgb: 178 34 26;
+  --color-svn-conflict-rgb: 178 20 18;
+  --color-svn-unversioned-rgb: 73 82 97;
+  --color-svn-missing-rgb: 178 34 26;
+  --color-svn-replaced-rgb: 94 63 152;
+  --color-svn-external-rgb: 8 105 120;
+  --color-svn-ignored-rgb: 88 98 114;
+  --color-svn-obstructed-rgb: 180 83 9;
+  --color-svn-normal: rgb(15 122 45);
+  --color-svn-added: rgb(15 122 45);
+  --color-svn-modified: rgb(174 92 0);
+  --color-svn-deleted: rgb(178 34 26);
+  --color-svn-conflict: rgb(178 20 18);
+  --color-svn-unversioned: rgb(73 82 97);
+  --color-svn-missing: rgb(178 34 26);
+  --color-svn-replaced: rgb(94 63 152);
+  --color-svn-external: rgb(8 105 120);
+  --color-svn-ignored: rgb(88 98 114);
+  --color-svn-obstructed: rgb(180 83 9);
+
+  --color-success-rgb: 15 122 45;
+  --color-success-glow: rgba(15, 122, 45, 0.4);
+  --color-warning-rgb: 174 92 0;
+  --color-warning-glow: rgba(174, 92, 0, 0.4);
+  --color-error-rgb: 178 34 26;
+  --color-error-glow: rgba(178, 34, 26, 0.4);
+  --color-info-rgb: 22 90 190;
+  --color-success: rgb(15 122 45);
+  --color-warning: rgb(174 92 0);
+  --color-error: rgb(178 34 26);
+  --color-info: rgb(22 90 190);
+}
+
+/* Keyboard focus is a primary affordance in high-contrast mode. */
+:root.high-contrast :focus-visible {
+  outline-width: 3px;
+  outline-offset: 1px;
 }
 
 /* Reset */
@@ -336,8 +519,8 @@ body {
     Helvetica,
     Arial,
     sans-serif;
-  /* Prototype base: 13.5px / 1.5. */
-  font-size: var(--font-size-base);
+  /* Prototype base: 13.5px / 1.5, scaled by the fontScale setting. */
+  font-size: calc(var(--font-size-base) * var(--font-scale, 1));
   line-height: var(--line-height-base);
   background-color: var(--color-bg);
   color: var(--color-text);
@@ -349,12 +532,9 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Ambient backdrop — subtle radial accent glow anchoring the app */
+/* The workspace canvas stays quiet behind file and revision data. */
 .shell-backdrop {
-  background:
-    radial-gradient(900px 600px at 12% -10%, rgb(var(--color-accent-rgb) / 0.06), transparent 60%),
-    radial-gradient(700px 500px at 100% 110%, rgb(var(--color-accent-rgb) / 0.04), transparent 55%),
-    var(--color-bg);
+  background: var(--color-bg);
 }
 
 /* Custom Scrollbar */
@@ -447,9 +627,9 @@ body {
    */
   .eyebrow {
     font-size: var(--font-size-10);
-    font-weight: 700;
+    font-weight: 500;
     letter-spacing: var(--tracking-eyebrow);
-    text-transform: uppercase;
+    text-transform: none;
     color: var(--color-text-muted);
   }
 
@@ -470,22 +650,18 @@ body {
     font-family: var(--font-mono);
   }
 
-  /* Glass surfaces */
+  /* Legacy names kept for existing consumers; no backdrop work is needed. */
   .glass {
     background: var(--surface-glass);
-    backdrop-filter: blur(20px) saturate(140%);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
   }
 
   .glass-strong {
     background: var(--surface-glass-strong);
-    backdrop-filter: blur(28px) saturate(150%);
-    -webkit-backdrop-filter: blur(28px) saturate(150%);
   }
 
   /* Buttons */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg cursor-pointer select-none;
+    @apply inline-flex items-center justify-center gap-2 px-3 py-1.5 text-13 font-medium rounded-md cursor-pointer select-none;
     transition:
       background-color 0.13s cubic-bezier(0.25, 1, 0.5, 1),
       border-color 0.13s cubic-bezier(0.25, 1, 0.5, 1),
@@ -496,7 +672,7 @@ body {
   }
 
   .btn:active {
-    transform: scale(0.97);
+    transform: none;
   }
 
   /*
@@ -525,11 +701,15 @@ body {
   }
 
   .btn-primary {
-    @apply bg-accent text-white font-semibold hover:bg-accent-hover shadow-sm hover:shadow-glow-accent;
+    @apply text-white font-medium hover:brightness-110 shadow-sm;
+    /* Deepened accent fill so the white label clears WCAG AA (4.5:1) on the
+       small button sizes this app uses; bg-accent stays the (lighter in dark)
+       text/border token. */
+    background-color: rgb(var(--color-accent-fill-rgb, 56 139 253));
   }
 
   .btn-secondary {
-    @apply bg-bg-elevated text-text border border-border hover:bg-bg-tertiary hover:border-border-focus;
+    @apply bg-bg-elevated text-text border border-border-strong/60 hover:bg-bg-tertiary hover:border-border-strong;
   }
 
   .btn-ghost {
@@ -537,40 +717,40 @@ body {
   }
 
   .btn-danger {
-    @apply bg-error text-white hover:brightness-110 shadow-sm hover:shadow-glow-error;
+    @apply bg-error text-white hover:brightness-110 shadow-sm;
   }
 
   .btn-success {
-    @apply bg-success text-white hover:brightness-110 shadow-sm hover:shadow-glow-success;
+    @apply bg-success text-white hover:brightness-110 shadow-sm;
   }
 
   .btn-icon {
-    @apply p-2 rounded-lg text-text-secondary hover:text-text hover:bg-bg-elevated active:scale-95 transition-fast;
+    @apply p-2 rounded-lg text-text-secondary hover:text-text hover:bg-bg-elevated transition-fast;
   }
 
   .btn-icon-sm {
-    @apply p-1.5 rounded-md text-text-secondary hover:text-text hover:bg-bg-elevated active:scale-95 transition-fast;
+    @apply p-1.5 rounded-md text-text-secondary hover:text-text hover:bg-bg-elevated transition-fast;
   }
 
   /* Inputs */
   .input {
-    @apply w-full px-3 py-2 bg-bg-secondary border border-border rounded-lg text-text placeholder:text-text-muted focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/25 transition-fast;
+    @apply w-full px-3 py-1.5 bg-bg border border-border-strong/60 rounded-md text-text placeholder:text-text-muted focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/25 transition-fast;
   }
 
   /* Cards */
   .card {
-    @apply bg-bg-secondary border border-border rounded-xl;
+    @apply bg-bg-secondary border border-border rounded-lg;
     box-shadow: var(--shadow-card);
   }
 
   .card-elevated {
-    @apply bg-bg-elevated border border-border rounded-xl;
+    @apply bg-bg-elevated border border-border rounded-lg;
     box-shadow: var(--shadow-panel);
   }
 
   /* Badges */
   .badge {
-    @apply inline-flex items-center px-2 py-0.5 text-2xs font-semibold rounded-full;
+    @apply inline-flex items-center px-1.5 py-0.5 text-11 font-medium rounded;
   }
 
   .badge-normal {
@@ -610,12 +790,12 @@ body {
 
   /* Context Menu */
   .context-menu {
-    @apply fixed z-50 min-w-[190px] p-1.5 glass-strong border border-border rounded-xl animate-scale-in;
+    @apply fixed z-50 min-w-[190px] p-1.5 glass-strong border border-border-strong/60 rounded-lg animate-scale-in;
     box-shadow: var(--shadow-overlay);
   }
 
   .context-menu-item {
-    @apply flex items-center gap-3 px-3 py-2 text-sm text-text-secondary rounded-lg hover:text-text hover:bg-accent/10 cursor-pointer;
+    @apply flex items-center gap-2 px-2.5 py-1.5 text-13 text-text-secondary rounded-md hover:text-text hover:bg-accent/10 cursor-pointer;
     transition:
       background-color 0.06s linear,
       color 0.06s linear;
@@ -629,26 +809,31 @@ body {
     @apply my-1 h-px bg-border;
   }
 
-  /* Dropdown */
+  /*
+   * Dropdown surface only — no positioning. Panels are placed by `Popover`,
+   * which portals to `body` to escape clipping ancestors; `absolute` and
+   * `min-w-full` would both resolve against the wrong box there.
+   */
   .dropdown {
-    @apply absolute z-50 mt-1.5 min-w-full p-1.5 glass-strong border border-border rounded-xl animate-slide-down overflow-hidden;
+    @apply p-1.5 glass-strong border border-border-strong/60 rounded-lg animate-slide-down;
     box-shadow: var(--shadow-overlay);
   }
 
   .dropdown-item {
-    @apply flex items-center gap-2 px-3 py-2 text-sm text-text-secondary rounded-lg hover:text-text hover:bg-accent/10 cursor-pointer;
+    @apply flex items-center gap-2 px-2.5 py-1.5 text-13 text-text-secondary rounded-md hover:text-text hover:bg-accent/10 cursor-pointer;
     transition:
       background-color 0.06s linear,
       color 0.06s linear;
   }
 
   .dropdown-item-active {
-    @apply bg-accent text-white font-medium hover:bg-accent-hover;
+    @apply text-text font-medium bg-bg-tertiary hover:bg-bg-tertiary;
   }
 
-  /* File Row */
+  /* File Row — vertical padding follows the density variables */
   .file-row {
-    @apply flex items-center gap-3 px-4 py-2 rounded-lg mx-1.5 cursor-pointer;
+    @apply flex items-center gap-3 px-4 rounded mx-1 cursor-pointer;
+    padding-block: var(--row-pad-y, 8px);
     transition: background-color 0.06s linear;
   }
 
@@ -662,11 +847,11 @@ body {
 
   /* Modal */
   .modal-overlay {
-    @apply fixed inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in;
+    @apply fixed inset-0 z-40 flex items-center justify-center bg-black/45 animate-fade-in;
   }
 
   .modal {
-    @apply relative z-50 glass-strong border border-border rounded-2xl animate-scale-in overflow-hidden max-h-[90vh];
+    @apply relative z-50 glass-strong border border-border-strong/60 rounded-lg animate-scale-in overflow-hidden max-h-[90vh];
     box-shadow: var(--shadow-overlay);
   }
 
@@ -679,7 +864,7 @@ body {
   }
 
   .modal-footer {
-    @apply flex items-center justify-end gap-3 px-6 py-4 border-t border-border bg-bg-tertiary/40 flex-shrink-0;
+    @apply flex items-center justify-end gap-2 px-6 py-3 border-t border-border bg-bg-secondary flex-shrink-0;
   }
 
   /* Breadcrumb / path bar */
@@ -699,9 +884,10 @@ body {
     @apply text-text font-medium px-1.5;
   }
 
-  /* Tree / nav item */
+  /* Tree / nav item — vertical padding tracks density at 3/4 of the row pad */
   .tree-item {
-    @apply relative flex items-center gap-2.5 px-2.5 py-1.5 text-sm text-text-secondary cursor-pointer rounded-lg mx-1.5;
+    @apply relative flex items-center gap-2.5 px-2.5 text-sm text-text-secondary cursor-pointer rounded-lg mx-1.5;
+    padding-block: calc(var(--row-pad-y, 8px) * 0.75);
     transition:
       background-color 0.1s cubic-bezier(0.25, 1, 0.5, 1),
       color 0.1s cubic-bezier(0.25, 1, 0.5, 1),
@@ -709,42 +895,15 @@ body {
   }
 
   .tree-item:hover {
-    @apply bg-bg-elevated text-text translate-x-0.5;
+    @apply bg-bg-tertiary text-text;
   }
 
   .tree-item-active {
-    @apply bg-accent/10 text-accent font-medium;
+    @apply bg-bg-tertiary text-text font-medium;
   }
-
-  /* Animated accent indicator bar for the active nav item */
-  .tree-item-active::before {
-    content: '';
-    position: absolute;
-    left: 3px;
-    top: 50%;
-    width: 3px;
-    height: 62%;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    transform: translateY(-50%);
-    box-shadow: 0 0 8px var(--color-accent-glow);
-    animation: tree-indicator-in 0.2s cubic-bezier(0.25, 1, 0.5, 1);
-  }
-
-  @keyframes tree-indicator-in {
-    from {
-      opacity: 0;
-      height: 0%;
-    }
-    to {
-      opacity: 1;
-      height: 62%;
-    }
-  }
-
   /* Toolbar */
   .toolbar {
-    @apply flex items-center gap-2 h-[--toolbar-height] px-3 bg-bg-secondary/60 border-b border-border;
+    @apply flex items-center gap-2 h-[--toolbar-height] px-3 bg-bg border-b border-border-muted;
   }
 
   .toolbar-group {
@@ -757,7 +916,7 @@ body {
 
   /* Icon rail (primary nav) */
   .rail-item {
-    @apply relative flex items-center justify-center w-10 h-10 rounded-xl text-text-muted cursor-pointer transition-fast;
+    @apply relative flex items-center justify-center w-9 h-9 rounded-md text-text-muted cursor-pointer transition-fast;
   }
 
   .rail-item:hover {
@@ -765,7 +924,7 @@ body {
   }
 
   .rail-item-active {
-    @apply text-accent bg-accent/10;
+    @apply text-text bg-bg-tertiary;
   }
 
   /* Omnibar (center of top bar) */
@@ -775,13 +934,14 @@ body {
 
   /* Floating status pill */
   .status-pill {
-    @apply flex items-center gap-2.5 h-8 pl-2.5 pr-3 rounded-full glass border border-border text-xs text-text-secondary;
+    @apply flex items-center gap-2.5 h-8 pl-2.5 pr-3 rounded-md glass border border-border text-xs text-text-secondary;
     box-shadow: var(--shadow-panel);
   }
 
-  /* Kbd hint */
+  /* Kbd hint — secondary (not muted) text: the chip's elevated background is
+     the lightest dark surface, and muted cannot clear 4.5:1 on it. */
   .kbd {
-    @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 text-2xs font-medium font-mono text-text-muted bg-bg-elevated border border-border rounded-md;
+    @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 text-2xs font-medium font-mono text-text-secondary bg-bg-elevated border border-border rounded-md;
   }
 }
 
@@ -1068,5 +1228,316 @@ body {
 
 /* Accent glow effect */
 .shadow-glow-accent {
-  box-shadow: 0 0 24px var(--color-accent-glow);
+  box-shadow: none;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Appended: skeleton shimmer + reduced-motion hardening (#92, #95).
+ * Everything above this rule is untouched; new rules live only below.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/*
+ * Skeleton placeholders (components/ui/Skeleton.tsx): a two-tone gradient whose
+ * background position drifts, reading as "content is arriving". The animation
+ * is killed wholesale by both the existing reduced-motion block above and the
+ * one below, leaving the static two-tone placeholder.
+ */
+.skeleton-shimmer {
+  background: linear-gradient(
+    100deg,
+    rgb(var(--color-bg-tertiary-rgb, 33 38 45) / 1) 40%,
+    rgb(var(--color-bg-elevated-rgb, 48 54 61) / 1) 50%,
+    rgb(var(--color-bg-tertiary-rgb, 33 38 45) / 1) 60%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+/*
+ * Reduced motion, hardened (#95). The block above (added with the animation
+ * speed settings) already disables transitions and animations app-wide when the
+ * OS asks for reduced motion, unless the user forced `.animations-normal`.
+ * This companion block adds what that one does not cover:
+ *
+ * - smooth scrolling off, so programmatic scrolls are instant;
+ * - iteration-bearing spinners (.spinner, Tailwind animate-* utilities) settle
+ *   on a single frame rather than snapping at animation-end;
+ * - the skeleton shimmer freezes mid-gradient, which reads as a static
+ *   placeholder rather than a half-drawn element.
+ *
+ * It intentionally does NOT override the `.animations-normal` opt-out for
+ * transitions/animations; it only pins durations and iteration counts.
+ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  /*
+   * Same opt-out as the block above: a user who forced `.animations-normal`
+   * keeps their explicit choice, so these pin only when the OS hint is in
+   * charge. Durations collapse rather than animations being re-declared, so a
+   * spinner or shimmer settles on one visible frame instead of vanishing.
+   */
+  :root:not(.animations-normal) .spinner,
+  :root:not(.animations-normal) [class*='animate-'],
+  :root:not(.animations-normal) .skeleton-shimmer {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/*
+ * Settings dialog (scoped). Shared row, field, segmented, notice and list
+ * styles for the settings panels. Everything is prefixed `settings-` so the
+ * rest of the app is unaffected; surfaces are opaque theme tokens so the
+ * contrast checks for the standard surfaces still apply.
+ */
+@layer components {
+  .settings-label {
+    display: block;
+    font-size: 12px;
+    line-height: 1.5;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+  }
+
+  .settings-hint {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
+  .settings-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 5px 0;
+  }
+
+  .settings-select {
+    cursor: pointer;
+  }
+
+  .settings-select:disabled,
+  .settings-page .input:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .settings-segmented {
+    display: flex;
+    width: 100%;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-7);
+    background: var(--color-bg-sunk);
+  }
+
+  .settings-segment {
+    display: inline-flex;
+    flex: 1 1 0;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-5);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+    transition:
+      background-color 0.13s ease,
+      color 0.13s ease,
+      border-color 0.13s ease;
+  }
+
+  .settings-segment:hover {
+    color: var(--color-text);
+  }
+
+  .settings-segment[aria-pressed='true'] {
+    border-color: var(--color-border);
+    background: var(--color-bg-elevated);
+    color: var(--color-text);
+    box-shadow: var(--shadow-card);
+  }
+
+  .settings-segment[aria-pressed='true'] svg {
+    color: var(--color-accent);
+  }
+
+  .settings-segment-tile {
+    flex-direction: column;
+    height: auto;
+    gap: 6px;
+    padding: 10px;
+  }
+
+  .settings-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-7);
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  .settings-notice-icon {
+    display: inline-flex;
+    margin-top: 1px;
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+  }
+
+  .settings-notice-success {
+    border-color: rgb(var(--color-success-rgb) / 0.35);
+  }
+  .settings-notice-success .settings-notice-icon {
+    color: var(--color-success);
+  }
+
+  .settings-notice-warning {
+    border-color: rgb(var(--color-warning-rgb) / 0.4);
+  }
+  .settings-notice-warning .settings-notice-icon,
+  .settings-notice-warning > div > p:first-child {
+    color: var(--color-warning);
+  }
+
+  .settings-notice-error {
+    border-color: rgb(var(--color-error-rgb) / 0.4);
+  }
+  .settings-notice-error .settings-notice-icon,
+  .settings-notice-error > div > p:first-child {
+    color: var(--color-error);
+  }
+
+  .settings-list {
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-7);
+    background: var(--color-bg);
+  }
+
+  .settings-list > li + li {
+    border-top: 1px solid var(--color-border-muted);
+  }
+
+  .settings-empty {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius-7);
+  }
+
+  /* Bordered container for a configured item (provider, profile, tool). */
+  .settings-card {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-8);
+    background: var(--color-bg);
+  }
+
+  /* Recessed sub-panel inside a section or card. */
+  .settings-inset {
+    border: 1px solid var(--color-border-muted);
+    border-radius: var(--radius-7);
+    background: var(--color-bg-sunk);
+  }
+
+  .settings-nav-item {
+    position: relative;
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-6);
+    font-size: 13px;
+    color: var(--color-text-secondary);
+    text-align: left;
+    transition:
+      background-color 0.13s ease,
+      color 0.13s ease;
+  }
+
+  .settings-nav-item svg {
+    color: var(--color-text-muted);
+  }
+
+  .settings-nav-item:hover {
+    background: var(--color-bg-tertiary);
+    color: var(--color-text);
+  }
+
+  .settings-nav-item[aria-current='page'] {
+    background: var(--color-bg-tertiary);
+    color: var(--color-text);
+    font-weight: 500;
+  }
+
+  .settings-nav-item[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    left: -8px;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--color-accent);
+  }
+
+  .settings-nav-item[aria-current='page'] svg {
+    color: var(--color-accent);
+  }
+
+  /* Sections separate with a single hairline, no nested cards. */
+  .settings-page > [data-settings-section] {
+    padding: 20px 0;
+  }
+
+  .settings-page > [data-settings-section] + [data-settings-section],
+  .settings-page > * + [data-settings-section] {
+    border-top: 1px solid var(--color-border-muted);
+  }
+
+  .settings-page > [data-settings-section]:first-child {
+    padding-top: 4px;
+  }
+
+  .settings-page > :not([data-settings-section]) + :not([data-settings-section]) {
+    margin-top: 12px;
+  }
+
+  .settings-page > :not([data-settings-section]):first-child {
+    margin-top: 4px;
+  }
+
+  /* Jump-to-section flash after a search result is chosen. */
+  .settings-section-flash {
+    border-radius: var(--radius-8);
+    background: rgb(var(--color-accent-rgb) / 0.07);
+    box-shadow: 0 0 0 8px rgb(var(--color-accent-rgb) / 0.07);
+    transition:
+      background-color 0.3s ease,
+      box-shadow 0.3s ease;
+  }
 }

@@ -1,10 +1,28 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
-import { FolderGit2, GitBranch, HardDrive, Tag, WifiOff } from 'lucide-react';
+import {
+  AlertCircle,
+  FolderGit2,
+  GitBranch,
+  HardDrive,
+  HelpCircle,
+  Layers,
+  RotateCw,
+  Tag,
+  WifiOff,
+} from 'lucide-react';
 import type { RepoDiagnostics } from '@shared/types';
 
 import { useSettings } from '@renderer/hooks/useSettings';
+import { useWorkingCopyMixedRevisions } from '@renderer/hooks/useWorkingCopyFreshness';
+import { describeMixedRevisions } from '@renderer/lib/workingCopyFreshness';
+import { diagnostics } from '@renderer/lib/queryKeys';
+import {
+  isFailedWorkingCopyQuery,
+  isPathKeyedScope,
+  keyTouchesPrefix,
+} from '@renderer/lib/queryKeys';
 import {
   buildDiskUsage,
   formatDiskSize,
@@ -14,6 +32,8 @@ import {
   type RepoStatusCounts,
   type SidebarPresence,
 } from '../sidebar/sidebarData';
+// The legend explains every status this strip (and the file lists) can show.
+import { STATUS_LEGEND_OPEN_EVENT, StatusLegendDialogMount } from './StatusLegendDialog';
 
 /**
  * Bottom status bar — the always-visible strip of facts about the working copy
@@ -42,10 +62,14 @@ import {
  * calls. Nothing here polls.
  */
 
-const CELL = 'flex items-center gap-1.5 h-full px-[11px] whitespace-nowrap';
-const CELL_LEADING = `${CELL} border-r border-border-muted`;
-const CELL_TRAILING = `${CELL} border-l border-border-muted min-w-0`;
-const ICON = 'w-[11px] h-[11px]';
+/*
+ * Quiet, flat cells: no hairline between every fact, just spacing. Mono is kept
+ * for the values that are identifiers (revision, version), not for prose.
+ */
+const CELL = 'flex items-center gap-1.5 h-full px-2 whitespace-nowrap';
+const CELL_LEADING = CELL;
+const CELL_TRAILING = `${CELL} min-w-0`;
+const ICON = 'w-3 h-3 flex-shrink-0';
 
 /** Emphasised value inside a cell — the prototype's `<b>`. */
 function Value({ children }: { children: ReactNode }) {
@@ -103,13 +127,13 @@ function useKnownSvnVersion(): string | null {
   return useSyncExternalStore(
     (onStoreChange) =>
       queryCache.subscribe((event) => {
-        if (event.query.queryKey[0] === 'diagnostics') onStoreChange();
+        if (event.query.queryKey[0] === diagnostics()[0]) onStoreChange();
       }),
     () => {
-      for (const [, diagnostics] of queryClient.getQueriesData<RepoDiagnostics>({
-        queryKey: ['diagnostics'],
+      for (const [, entry] of queryClient.getQueriesData<RepoDiagnostics>({
+        queryKey: diagnostics(),
       })) {
-        if (diagnostics?.svnVersion) return diagnostics.svnVersion;
+        if (entry?.svnVersion) return entry.svnVersion;
       }
       return null;
     }
@@ -138,9 +162,41 @@ function useIsOffline(): boolean {
   return offline;
 }
 
+/**
+ * The first failed read about the active working copy, or null when none.
+ *
+ * Like `useKnownSvnVersion`, this only *observes* the cache — it never issues a
+ * call. A read can now fail where it once spun forever (every queryFn runs
+ * under the app-wide IPC deadline), and when one does, the strip says so and
+ * offers the retry, instead of quietly showing nothing.
+ */
+function useWorkingCopyReadError(scopePath: string | null): string | null {
+  const queryClient = useQueryClient();
+  const queryCache = queryClient.getQueryCache();
+
+  return useSyncExternalStore(
+    (onStoreChange) =>
+      queryCache.subscribe((event) => {
+        if (event.type === 'updated' || event.type === 'removed') onStoreChange();
+      }),
+    () => {
+      if (!scopePath) return null;
+      for (const query of queryCache.getAll()) {
+        if (!isFailedWorkingCopyQuery(query.queryKey, scopePath, query.state.status)) continue;
+        return query.state.error instanceof Error
+          ? query.state.error.message
+          : 'A repository read failed';
+      }
+      return null;
+    },
+    () => null
+  );
+}
+
 export function StatusBar() {
   const { settings } = useSettings();
   const routerState = useRouterState();
+  const queryClient = useQueryClient();
 
   const search = routerState.location.search as {
     path?: string;
@@ -162,7 +218,7 @@ export function StatusBar() {
   const { data: info } = useWorkingCopyInfo(activeRepo);
 
   /* ── the rail's queries, reused by key so nothing is read twice ────────── */
-  const overview = useWorkingCopyOverview(recentRepos);
+  const overview = useWorkingCopyOverview(recentRepos, activeRepo);
   const presenceByPath = new Map<string, SidebarPresence>(
     recentRepos.map((repo) => [repo, overview.get(repo)?.presence ?? 'unknown'])
   );
@@ -186,6 +242,32 @@ export function StatusBar() {
 
   const svnVersion = useKnownSvnVersion();
   const isOffline = useIsOffline();
+  const readError = useWorkingCopyReadError(activeRepo ?? null);
+  /*
+   * Mixed-revision state, in the same spirit as every other cell: derived from
+   * cache entries the Files surface has already filled for this working copy
+   * (its recursive deep status and child commits), anchored by the BASE
+   * revision above. No entry yet — no cell. The derivation's limits are
+   * documented in `lib/workingCopyFreshness`.
+   */
+  const mixedRevisions = useWorkingCopyMixedRevisions(activeRepo, info?.revision);
+
+  /** Retry the working copy's failed reads by making their cache entries stale. */
+  const retryWorkingCopyReads = () => {
+    if (!activeRepo) return;
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        isPathKeyedScope(queryKey[0]) && keyTouchesPrefix(queryKey, activeRepo),
+    });
+  };
+
+  /*
+   * The legend dialog owns its open state (it also opens from the command
+   * palette through the same event), so the button is just another source.
+   */
+  const openLegend = () => {
+    window.dispatchEvent(new CustomEvent(STATUS_LEGEND_OPEN_EVENT));
+  };
 
   if (!settings?.showStatusBar) {
     return null;
@@ -198,8 +280,11 @@ export function StatusBar() {
   const location = currentPath || browsedUrl;
 
   return (
-    <footer
-      className="flex items-center h-control-sm flex-shrink-0 bg-bg-secondary border-t border-border font-mono text-10.5 leading-none text-text-muted"
+    // A div, not a <footer>: `role="status"` is only allowed on generic
+    // elements (aria-allowed-role), and the live-region semantics matter more
+    // here than the landmark.
+    <div
+      className="app-statusbar flex items-center h-control-sm flex-shrink-0 bg-bg border-t border-border px-1 text-11 leading-none text-text-muted"
       role="status"
       aria-live="polite"
       // `role="status"` implies `aria-atomic="true"`, which re-announces the
@@ -212,7 +297,7 @@ export function StatusBar() {
       {repoName ? (
         <>
           <span className={CELL_LEADING}>
-            <FolderGit2 className={`${ICON} text-accent`} aria-hidden="true" />
+            <FolderGit2 className={ICON} aria-hidden="true" />
             <Value>{repoName}</Value>
           </span>
           {info && (
@@ -222,7 +307,10 @@ export function StatusBar() {
                 <Value>{info.branch}</Value>
               </span>
               <span className={CELL_LEADING}>
-                at <Value>r{info.revision}</Value>
+                at{' '}
+                <span className="font-mono">
+                  <Value>r{info.revision}</Value>
+                </span>
               </span>
               {info.source === 'cache' && (
                 <span className={`${CELL_LEADING} text-svn-modified`}>
@@ -256,6 +344,17 @@ export function StatusBar() {
         <span className={`${CELL_LEADING} ${changesTone(status)}`}>{describeChanges(status)}</span>
       )}
 
+      {/* Mixed-revision state of the active working copy, when already read */}
+      {mixedRevisions && (
+        <span
+          className={`${CELL_LEADING} text-text-secondary`}
+          title={`Parts of this working copy are at newer revisions than r${mixedRevisions.baseRevision}:\n${mixedRevisions.items.join('\n')}`}
+        >
+          <Layers className={ICON} aria-hidden="true" />
+          mixed {describeMixedRevisions(mixedRevisions)}
+        </span>
+      )}
+
       {/* Spacer — the prototype's `.sp` */}
       <span className="flex-1" />
 
@@ -263,11 +362,29 @@ export function StatusBar() {
       {location && (
         <span className={CELL_TRAILING} title={location}>
           <span
-            className="truncate max-w-[42vw] text-text-faint"
+            className="truncate max-w-[42vw] font-mono text-text-muted"
             style={{ direction: 'rtl', textAlign: 'left' }}
           >
             {location}
           </span>
+        </span>
+      )}
+
+      {/* A working-copy read failed (or timed out) — say which, and offer the retry */}
+      {readError && (
+        <span className={`${CELL_TRAILING} text-error`} title={readError}>
+          <AlertCircle className={ICON} aria-hidden="true" />
+          <span className="truncate">read failed</span>
+          <button
+            type="button"
+            onClick={retryWorkingCopyReads}
+            className="ml-1 inline-flex items-center gap-1 rounded px-1 hover:bg-bg-elevated focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            aria-label="Retry working copy reads"
+            title={`Retry: ${readError}`}
+          >
+            <RotateCw className={ICON} aria-hidden="true" />
+            retry
+          </button>
         </span>
       )}
 
@@ -278,7 +395,25 @@ export function StatusBar() {
         </span>
       )}
 
-      {svnVersion && <span className={CELL_TRAILING}>svn {svnVersion}</span>}
-    </footer>
+      {/* What the colors mean — the one help affordance on the strip (#94). */}
+      <span className={CELL_TRAILING}>
+        <button
+          type="button"
+          onClick={openLegend}
+          className="inline-flex items-center gap-1 rounded px-1 hover:bg-bg-elevated focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          aria-label="What the status colors mean"
+          title="What every Subversion status letter and color means"
+        >
+          <HelpCircle className={ICON} aria-hidden="true" />
+          legend
+        </button>
+      </span>
+
+      {svnVersion && <span className={`${CELL_TRAILING} font-mono`}>svn {svnVersion}</span>}
+
+      {/* Status legend dialog (#94): opens from the button above or the
+          command palette via STATUS_LEGEND_OPEN_EVENT. */}
+      <StatusLegendDialogMount />
+    </div>
   );
 }

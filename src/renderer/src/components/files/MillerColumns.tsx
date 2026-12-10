@@ -2,9 +2,10 @@
  * Miller (column) browsing of the working copy.
  *
  * Design source: `prototypes/12-browser.html`. Each column is a narrow `.clist`:
- * a 32px `.chead` naming the folder, then 38px `.crow`s with a hairline rule and
+ * a 32px `.chead` naming the folder, then `.crow`s with a hairline rule and
  * the same `RepoStatusFlag` the list view and the repository browser use, so the
- * two view modes read as one product rather than two.
+ * two view modes read as one product rather than two. Rows are sized with
+ * `h-row`, so the density setting (compact/comfortable) applies here too.
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -18,6 +19,7 @@ import {
 } from '../../features/repo-browser/components/RepoStatusFlag';
 import type { RepoRollup, RepoStatusCode } from '../../features/repo-browser/types';
 import { appendExcludedChildren } from '../../features/files/excludedChildren';
+import { fsGetStatus, fsListDirectory, svnChildCommits } from '@renderer/lib/queryKeys';
 import { ContextMenu, useContextMenu } from '../ui/ContextMenu';
 import { buildSvnContextMenuItems, type FileRowActions } from '../ui/FileRow';
 
@@ -194,7 +196,7 @@ function MillerColumn({
   workingCopyRoot,
 }: MillerColumnProps) {
   const { data, isLoading } = useQuery({
-    queryKey: ['fs:listDirectory', dirPath],
+    queryKey: fsListDirectory(dirPath),
     queryFn: () => window.api.fs.listDirectory(dirPath),
     enabled: !!dirPath,
     staleTime: FILE_CACHE_TIME,
@@ -203,7 +205,7 @@ function MillerColumn({
     placeholderData: keepPreviousData,
   });
   const { data: statusData } = useQuery({
-    queryKey: ['fs:getStatus', dirPath],
+    queryKey: fsGetStatus(dirPath),
     queryFn: () => window.api.fs.getStatus(dirPath),
     enabled: !!dirPath,
     staleTime: FILE_CACHE_TIME,
@@ -218,7 +220,7 @@ function MillerColumn({
       dirPath.startsWith(workingCopyRoot.replace(/[\\/]+$/, '') + detectSeparator(dirPath)))
   );
   const { data: childCommits } = useQuery({
-    queryKey: ['svn:childCommits', dirPath],
+    queryKey: svnChildCommits(dirPath),
     queryFn: () => window.api.svn.childCommits(dirPath),
     enabled: !!dirPath && isInsideWorkingCopy,
     staleTime: FILE_CACHE_TIME,
@@ -306,7 +308,7 @@ function MillerColumn({
                   onSelect(svnEntry);
                   showContextMenu(e, svnEntry);
                 }}
-                className={`group relative flex h-[38px] w-full items-center gap-2 border-b border-border-muted px-3 text-left transition-fast ${
+                className={`group relative flex h-row w-full items-center gap-2 border-b border-border-muted px-3 text-left transition-fast ${
                   isActive
                     ? 'bg-accent/10'
                     : isSelected

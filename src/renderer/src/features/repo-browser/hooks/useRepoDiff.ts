@@ -26,6 +26,7 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SvnDiffFile, SvnDiffHunk } from '@shared/types';
+import { svnReadCancellation } from '@renderer/lib/queryTimeout';
 
 import type { Comparand } from '../types';
 import {
@@ -286,10 +287,10 @@ export function useRepoDiff(
     queryKey: repoDiffQueryKey(repoDiffPlanKey(plan)),
     queryFn: ({ signal }) => {
       if (plan.call === 'diff') {
-        return window.api.svn.diff(plan.path, plan.revision, { signal });
+        return window.api.svn.diff(plan.path, plan.revision, svnReadCancellation(signal));
       }
       if (plan.call === 'diffUrls') {
-        return window.api.svn.diffUrls(plan.leftUrl, plan.rightUrl, { signal });
+        return window.api.svn.diffUrls(plan.leftUrl, plan.rightUrl, svnReadCancellation(signal));
       }
       // Unreachable: the query is disabled for unsupported plans.
       return Promise.reject(new Error(plan.unsupported.reason));

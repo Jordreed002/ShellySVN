@@ -1,6 +1,6 @@
 {
   "name": "shellysvn",
-  "version": "1.1.0-beta.3",
+  "version": "1.2.0-beta.1",
   "description": "A standalone Subversion client for macOS, Windows, and Linux",
   "main": "./out/main/index.js",
   "bin": {
@@ -41,6 +41,8 @@
     "dead-code:report:production": "bun run generate:routes && knip --production --strict",
     "dead-code:baseline": "node scripts/check-dead-code.mjs --update && node scripts/check-dead-code.mjs --production --update",
     "generate:routes": "node scripts/generate-route-tree.mjs",
+    "i18n:extract": "bun scripts/extract-strings.mjs",
+    "check:i18n": "bun scripts/extract-strings.mjs --check",
     "typecheck": "bun run generate:routes && tsc -b --noEmit",
     "preview": "node scripts/preview/serve.mjs",
     "preview:shot": "node scripts/preview/shot.mjs",
@@ -53,6 +55,8 @@
     "test:skips": "node scripts/check-skipped-tests.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:remote-assets": "node scripts/check-remote-assets.mjs",
+    "check:csp": "node scripts/check-csp.mjs",
+    "fuses": "node scripts/fuses.mjs",
     "verify:binaries": "node scripts/verify-binaries.mjs",
     "prepare:binary-manifest": "node scripts/create-binary-manifest.mjs",
     "verify:packaged-app": "node scripts/verify-packaged-app.mjs",
@@ -76,7 +80,7 @@
     "test:e2e:ui": "playwright test --config=tests/playwright.config.ts --ui",
     "test:e2e:debug": "playwright test --config=tests/playwright.config.ts --debug",
     "test:e2e:report": "playwright show-report tests/report",
-    "verify": "bun run typecheck && bun run lint && bun run check:boundaries && bun run check:dead-code && bun run check:dead-code:production && bun run check:remote-assets && bun run test:skips && bun run test:unit && bun run build",
+    "verify": "bun run typecheck && bun run lint && bun run check:boundaries && bun run check:dead-code && bun run check:dead-code:production && bun run check:remote-assets && bun run check:csp && bun run test:skips && bun run test:unit && bun run build",
     "engine:dev": "cd packages/logic-engine && bun run src/index.ts",
     "engine:build": "cd packages/logic-engine && bun run build",
     "engine:build:all": "cd packages/logic-engine && bun run build:all",
@@ -99,10 +103,13 @@
     "lucide-react": "^0.563.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-syntax-highlighter": "^16.1.1"
+    "react-syntax-highlighter": "^16.1.1",
+    "saxes": "^6.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
     "@electron-toolkit/tsconfig": "^1.0.1",
+    "@electron/fuses": "^2.1.3",
     "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@playwright/test": "^1.58.2",

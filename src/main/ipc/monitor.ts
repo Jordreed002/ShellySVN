@@ -3,8 +3,10 @@ import type { WorkingCopyInfo } from '@shared/types';
 import { MONITOR_REFRESH_INTERVAL_MS } from '@shared/constants';
 import { parseSvnInfoSummaryXml, parseSvnStatusEntriesXml } from '../utils/svn-xml';
 import { runSvnText } from '../services/svn-executor';
-import { assertPathApprovedForIpc } from '../utils/approved-paths';
+import { assertPathApprovedForIpcAsync } from '../utils/approved-paths';
 import { withSvnTargets } from '../utils/svn-targets';
+import { closeFileWatchersForPath } from './fs';
+import { setWorkingCopyUrlLookup } from '../services/wc-operation-context';
 
 // In-memory storage for monitored working copies
 let monitoredWorkingCopies: Map<string, WorkingCopyInfo> = new Map();
@@ -37,6 +39,37 @@ export function stopMonitoring(): void {
   monitorTimer = null;
 }
 
+// Item 60 (relink support): registry access for the WC relink detector. The
+// in-memory map above IS the monitor registry; these helpers let
+// wc-relink-detector consume and update it without an IPC round-trip.
+// Detection itself lives in src/main/services/wc-relink-detector.ts.
+
+/** Snapshot of the monitored working copies (same data as monitor:getWorkingCopies). */
+export function getMonitoredWorkingCopies(): WorkingCopyInfo[] {
+  return Array.from(monitoredWorkingCopies.values());
+}
+
+// Per-WC routing (#90): repository-URL operations (repo browser) resolve
+// working-copy overrides through the monitor's URL→path registry. Registered
+// here so the wc-operation-context service never imports the monitor
+// (dependency stays one-way: monitor → services).
+setWorkingCopyUrlLookup(() => getMonitoredWorkingCopies());
+
+/**
+ * Rekey a monitored working copy after its folder moved/renamed on disk.
+ * Preserves the recorded url/revision; status refreshes on the next monitor
+ * cycle. Returns false when oldPath was not monitored. No automatic callers —
+ * invoked only through an explicit relink apply.
+ */
+export function renameMonitoredWorkingCopy(oldPath: string, newPath: string): boolean {
+  if (!oldPath || !newPath || oldPath === newPath) return false;
+  const info = monitoredWorkingCopies.get(oldPath);
+  if (!info) return false;
+  monitoredWorkingCopies.delete(oldPath);
+  monitoredWorkingCopies.set(newPath, { ...info, path: newPath, lastChecked: Date.now() });
+  return true;
+}
+
 export function registerMonitorHandlers(): void {
   // Get all monitored working copies
   ipcMain.handle('monitor:getWorkingCopies', async (): Promise<WorkingCopyInfo[]> => {
@@ -48,7 +81,7 @@ export function registerMonitorHandlers(): void {
     'monitor:addWorkingCopy',
     async (_, path: string): Promise<{ success: boolean; error?: string }> => {
       try {
-        const approvedPath = assertPathApprovedForIpc(path, 'Working-copy monitoring');
+        const approvedPath = await assertPathApprovedForIpcAsync(path, 'Working-copy monitoring');
         // Get info about the working copy
         const info = await getSvnInfo(approvedPath);
         if (!info) {
@@ -73,7 +106,14 @@ export function registerMonitorHandlers(): void {
   ipcMain.handle(
     'monitor:removeWorkingCopy',
     async (_, path: string): Promise<{ success: boolean; removed: boolean }> => {
-      const approvedPath = assertPathApprovedForIpc(path, 'Working-copy monitoring');
+      const approvedPath = await assertPathApprovedForIpcAsync(path, 'Working-copy monitoring');
+      try {
+        // Retire file watchers rooted at the removed copy so they cannot keep
+        // firing against a working copy the user just removed.
+        await closeFileWatchersForPath(approvedPath);
+      } catch {
+        // Watcher teardown must never block monitor removal.
+      }
       return { success: true, removed: monitoredWorkingCopies.delete(approvedPath) };
     }
   );
@@ -82,7 +122,7 @@ export function registerMonitorHandlers(): void {
   ipcMain.handle(
     'monitor:refreshStatus',
     async (_, path: string): Promise<WorkingCopyInfo | null> => {
-      const approvedPath = assertPathApprovedForIpc(path, 'Working-copy monitoring');
+      const approvedPath = await assertPathApprovedForIpcAsync(path, 'Working-copy monitoring');
       const info = monitoredWorkingCopies.get(approvedPath);
       if (!info) return null;
 

@@ -4,6 +4,7 @@ import type { SvnOperationProgress, SvnStatusEntry, SvnStatusChar } from '@share
 import { useSettings } from './useSettings';
 import { confirmAppAction, promptAppInput } from '../utils/dialogs';
 import { invalidateWorkingCopyViews } from '../features/files/useInvalidateStatus';
+import { resetRepositoryQueries } from '../lib/queryKeys';
 
 interface SvnActionResult {
   success: boolean;
@@ -172,7 +173,11 @@ export function useSvnActions() {
    * SVN Commit
    */
   const commit = useCallback(
-    async (paths: string[], commitMessage: string): Promise<SvnActionResult> => {
+    async (
+      paths: string[],
+      commitMessage: string,
+      unversionedPaths: string[] = []
+    ): Promise<SvnActionResult> => {
       setIsUpdating(true);
       setLastError(null);
       setOperationProgress({
@@ -183,11 +188,14 @@ export function useSvnActions() {
       });
 
       try {
-        const result = await window.api.svn.commitWithProgress(
-          paths,
-          commitMessage,
-          setOperationProgress
-        );
+        const result = await (unversionedPaths.length === 0
+          ? window.api.svn.commitWithProgress(paths, commitMessage, setOperationProgress)
+          : window.api.svn.commitWithProgress(
+              paths,
+              commitMessage,
+              setOperationProgress,
+              unversionedPaths
+            ));
 
         if (result.success) {
           setOperationProgress((current) => ({
@@ -197,10 +205,6 @@ export function useSvnActions() {
             filesProcessed: current?.filesProcessed || paths.length,
             ...(result.revision !== null ? { revision: result.revision } : {}),
           }));
-          // Invalidate all status caches for all committed paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to clean status for committed files
           await updateOverlaysIfEnabled(paths, ' ');
           // Show notification if enabled
@@ -237,7 +241,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, updateOverlaysIfEnabled]
   );
 
   /**
@@ -274,10 +278,6 @@ export function useSvnActions() {
         const result = await window.api.svn.revert(paths, depth);
 
         if (result.success) {
-          // Invalidate all status caches for all reverted paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to clean status for reverted files
           await updateOverlaysIfEnabled(paths, ' ');
           return { success: true };
@@ -292,7 +292,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, confirmRiskyAction, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, confirmRiskyAction, updateOverlaysIfEnabled]
   );
 
   /**
@@ -307,10 +307,6 @@ export function useSvnActions() {
         const result = await window.api.svn.add(paths);
 
         if (result.success) {
-          // Invalidate all status caches for all added paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to 'A' (added) status
           await updateOverlaysIfEnabled(paths, 'A');
           return { success: true };
@@ -325,7 +321,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, updateOverlaysIfEnabled]
   );
 
   /**
@@ -349,10 +345,6 @@ export function useSvnActions() {
         const result = await window.api.svn.delete(paths);
 
         if (result.success) {
-          // Invalidate all status caches for all deleted paths
-          for (const p of paths) {
-            invalidateStatus(p);
-          }
           // Update overlays to 'D' (deleted) status
           await updateOverlaysIfEnabled(paths, 'D');
           return { success: true };
@@ -367,7 +359,7 @@ export function useSvnActions() {
         setIsUpdating(false);
       }
     },
-    [actionFailure, confirmRiskyAction, invalidateStatus, updateOverlaysIfEnabled]
+    [actionFailure, confirmRiskyAction, updateOverlaysIfEnabled]
   );
 
   /**
@@ -528,6 +520,90 @@ export function useSvnActions() {
     [actionFailure, confirmRiskyAction, invalidateStatus, updateOverlayIfEnabled]
   );
 
+  /**
+   * SVN Relocate
+   *
+   * Rewrites the working copy's recorded repository URL. On success every
+   * React Query entry keyed by the *old* URL is dropped and every path-keyed
+   * entry for the working copy is invalidated — otherwise the cache keeps
+   * serving listings and logs from a repository this copy no longer points at.
+   */
+  const relocate = useCallback(
+    async (fromUrl: string, toUrl: string, path: string): Promise<SvnActionResult> => {
+      setIsUpdating(true);
+      setLastError(null);
+
+      try {
+        const result = await window.api.svn.relocate(fromUrl, toUrl, path);
+
+        if (result.success) {
+          resetRepositoryQueries(queryClient, { previousRepoUrl: fromUrl, workingCopyPath: path });
+          invalidateStatus(path);
+          return { success: true };
+        }
+
+        // The relocate IPC reports failure through `output`, not `error`.
+        const output = result.output?.trim();
+        const message = output || 'Relocate failed';
+        setLastError(message);
+        return { success: false, message };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        setLastError(message);
+        return { success: false, message };
+      } finally {
+        setIsUpdating(false);
+      }
+    },
+    [invalidateStatus, queryClient]
+  );
+
+  /**
+   * SVN Switch
+   *
+   * Points the working copy at a different URL in the same repository. Queries
+   * keyed by the previous URL are dropped (that location is no longer what
+   * this path reflects) and path-keyed queries are invalidated so status, log
+   * and info re-read against the new target.
+   */
+  const switchTo = useCallback(
+    async (
+      path: string,
+      targetUrl: string,
+      revision?: string,
+      previousUrl?: string
+    ): Promise<SvnActionResult> => {
+      setIsUpdating(true);
+      setLastError(null);
+
+      try {
+        const result = await window.api.svn.switch(path, targetUrl, revision);
+
+        if (result.success) {
+          resetRepositoryQueries(queryClient, {
+            previousRepoUrl: previousUrl ?? null,
+            workingCopyPath: path,
+          });
+          invalidateStatus(path);
+          return { success: true, revision: result.revision ?? undefined };
+        }
+
+        // The switch IPC reports failure through `output`, not `error`.
+        const output = result.output?.trim();
+        const message = output || 'Switch failed';
+        setLastError(message);
+        return { success: false, message };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        setLastError(message);
+        return { success: false, message };
+      } finally {
+        setIsUpdating(false);
+      }
+    },
+    [invalidateStatus, queryClient]
+  );
+
   const clearError = useCallback(() => {
     setLastError(null);
   }, []);
@@ -563,6 +639,8 @@ export function useSvnActions() {
       lock,
       resolve,
       unlock,
+      relocate,
+      switchTo,
       isUpdating,
       lastError,
       clearError,
@@ -582,6 +660,8 @@ export function useSvnActions() {
       lock,
       resolve,
       unlock,
+      relocate,
+      switchTo,
       isUpdating,
       lastError,
       clearError,
@@ -824,8 +904,8 @@ export function useFileExplorerActions(
 
   // Submit commit
   const handleSubmitCommit = useCallback(
-    async (paths: string[], message: string) => {
-      const result = await commit(paths, message);
+    async (paths: string[], message: string, unversionedPaths: string[] = []) => {
+      const result = await commit(paths, message, unversionedPaths);
       if (result.success) {
         setCommitDialogOpen(false);
         onRefresh();

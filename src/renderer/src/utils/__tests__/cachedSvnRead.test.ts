@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SvnCacheEntry, SvnInfoResult, SvnStatusResult } from '@shared/types';
+import { summarizeSvnStatus } from '@shared/svn-status-summary';
 
-import { getListCacheKey, readCachedInfo, readCachedStatus } from '../cachedSvnRead';
+import { getListCacheKey, readCachedInfo, readCachedStatusSummary } from '../cachedSvnRead';
 
 const info: SvnInfoResult = {
   path: '/repo',
@@ -36,21 +37,17 @@ describe('persistent cached SVN reads', () => {
     window.api = { svnCache: cacheApi } as unknown as Window['api'];
   });
 
-  it('populates the cache after a successful validated online read', async () => {
-    await expect(readCachedStatus('/repo', async () => status)).resolves.toEqual({
-      data: status,
+  it('returns a successful status summary without copying it back to the cache API', async () => {
+    const summary = summarizeSvnStatus(status.entries);
+    await expect(
+      readCachedStatusSummary('/repo', new AbortController().signal, async () => summary)
+    ).resolves.toEqual({
+      data: summary,
       source: 'network',
       cachedAt: 2_000,
       age: 0,
     });
-    expect(cacheApi.set).toHaveBeenCalledWith(
-      'status',
-      '/repo',
-      '/repo',
-      status,
-      expect.any(Number),
-      2_000
-    );
+    expect(cacheApi.set).not.toHaveBeenCalled();
   });
 
   it('returns an explicitly labelled cached result when the online read fails', async () => {
@@ -86,14 +83,43 @@ describe('persistent cached SVN reads', () => {
     ).rejects.toThrow('permission denied');
   });
 
-  it('does not cache failed status responses that resemble empty data', async () => {
-    const failed = {
-      ...status,
-      error: 'svn: E170013: Unable to connect',
-      errorCode: 'E170013',
-    };
+  it('still uses full status snapshots written by older versions on an offline read', async () => {
+    cacheApi.get
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ data: status, cachedAt: 1_500 });
+    await expect(
+      readCachedStatusSummary('/repo', new AbortController().signal, async () => {
+        throw new Error('offline');
+      })
+    ).resolves.toMatchObject({
+      data: summarizeSvnStatus(status.entries),
+      source: 'cache',
+      age: 500,
+    });
+    expect(cacheApi.get).toHaveBeenLastCalledWith('status', '/repo');
+    expect(cacheApi.set).not.toHaveBeenCalled();
+  });
 
-    await expect(readCachedStatus('/repo', async () => failed)).rejects.toThrow('svn: E170013');
+  it('reads a compact status snapshot before trying a legacy cache entry', async () => {
+    const summary = summarizeSvnStatus(status.entries);
+    cacheApi.get.mockResolvedValueOnce({ data: summary, cachedAt: 1_500 });
+    await expect(
+      readCachedStatusSummary('/repo', new AbortController().signal, async () => {
+        throw new Error('offline');
+      })
+    ).resolves.toMatchObject({ data: summary, source: 'cache', age: 500 });
+    expect(cacheApi.get).toHaveBeenCalledExactlyOnceWith('status', '["summary","/repo"]');
+  });
+
+  it('does not fetch offline status after the summary read is cancelled', async () => {
+    const controller = new AbortController();
+    await expect(
+      readCachedStatusSummary('/repo', controller.signal, async () => {
+        controller.abort(new Error('scan cancelled'));
+        throw new Error('worker cancelled');
+      })
+    ).rejects.toThrow('scan cancelled');
+    expect(cacheApi.get).not.toHaveBeenCalled();
     expect(cacheApi.set).not.toHaveBeenCalled();
   });
 

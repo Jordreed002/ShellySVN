@@ -32,11 +32,14 @@ import type {
 import { PathAddressBar } from './ui/Breadcrumb';
 import { MillerColumns } from './files/MillerColumns';
 import { BranchSwitcher } from '../features/branches/BranchSwitcher';
+import { MixedRevisionBanner } from './ui/MixedRevisionBanner';
+import { buildMixedRevisionItems } from '../lib/workingCopyFreshness';
+import { useMixedRevisions } from '../hooks/useWorkingCopyFreshness';
 import { SVN_EVENTS } from '../lib/svnOperationEvents';
 import { RouteState } from './ui/RouteState';
 import { Toolbar } from './ui/Toolbar';
 import { ProgressIndicator } from './ui/ProgressIndicator';
-import { FILE_ROW_HEIGHT, FILE_ROW_HEIGHT_COMPACT, FileRow, FileListHeader } from './ui/FileRow';
+import { FILE_ROW_HEIGHT_COMPACT, FileRow, FileListHeader } from './ui/FileRow';
 import { FilterBar, useFileFilters } from './ui/FilterBar';
 import { confirmAppAction, promptAppInput, showAppMessage } from '../utils/dialogs';
 import { assertSuccessfulSvnRead } from '../utils/svnReadResult';
@@ -51,6 +54,7 @@ import {
   applyDeepStatus,
   buildFolderChangeCounts,
   fileInfoToEntry,
+  normalizeStatusPath,
 } from '../features/files/fileStatus';
 import { appendExcludedChildren, isInsideWorkingCopy } from '../features/files/excludedChildren';
 import { createSvnListQueryKey, getAuthPresenceKey } from '../features/files/authQueryKeys';
@@ -75,7 +79,19 @@ import {
   useFileExplorerDirectoryData,
 } from './files/useFileExplorerDirectoryData';
 import { resolveRemoteUpdateTarget } from './files/remoteUpdateTarget';
+import {
+  authSession,
+  fsGetDirectoryMetadata,
+  fsIsVersioned,
+  fsListDirectory,
+  svnCapabilities as svnCapabilitiesKey,
+  svnChildCommits,
+  svnInfo as svnInfoKey,
+  svnListFamily,
+  svnWorkingCopyUpgradeStatus,
+} from '@renderer/lib/queryKeys';
 import { isNotOnDisk } from './files/entryPresence';
+import { ROW_HEIGHTS, useDensity } from '../lib/density';
 import { resolveRemoteUrlToLocalPath } from '../utils/pathResolution';
 import { useFileExplorerCommandEvents } from './files/useFileExplorerCommandEvents';
 import {
@@ -109,6 +125,7 @@ import {
   UpdateToRevisionDialog,
   loadCommitDialog,
 } from './files/FileExplorerLazyDialogs';
+import { ChangelistSuggestionsEntry } from './ui/ChangelistSuggestionsPanel';
 import {
   TREE_PANE_MAX_WIDTH,
   TREE_PANE_MIN_WIDTH,
@@ -135,7 +152,7 @@ function WorkingCopyTreeFallback() {
       {[70, 88, 54, 76, 62, 84, 58].map((width) => (
         <div
           key={width}
-          className="h-[27px] rounded-md bg-bg-elevated/50 animate-pulse"
+          className="h-row-tree rounded-md bg-bg-elevated/50 animate-pulse"
           style={{ width: `${width}%` }}
         />
       ))}
@@ -167,7 +184,7 @@ export function FileExplorer() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: svnCapabilities } = useQuery({
-    queryKey: ['svn:capabilities'],
+    queryKey: svnCapabilitiesKey(),
     queryFn: () => window.api.svn.capabilities(),
     staleTime: Infinity,
   });
@@ -229,7 +246,7 @@ export function FileExplorer() {
     lockManagementPath,
     logViewerPath,
     mergePath,
-    modificationsPath,
+    modificationsPath: inspectedPath,
     moveRenameTarget,
     pendingUpdateEntry,
     propertiesPath,
@@ -271,6 +288,13 @@ export function FileExplorer() {
     switchPath,
     updateDialogOpen,
   } = useFileExplorerDialogState();
+  const modificationsPath = dialog === 'changes' ? path : inspectedPath;
+  const closeModifications = () => {
+    setModificationsPath(null);
+    if (dialog === 'changes') {
+      void navigate({ to: '/files', search: { path }, replace: true });
+    }
+  };
 
   // Sidebar insight rows can target a dialog even when their working-copy path
   // is already the active route. Consume the transient route intent so the
@@ -314,7 +338,9 @@ export function FileExplorer() {
   // Column width state
   const [columnWidths, setColumnWidths] = useState({
     name: 300,
-    status: 80,
+    /* Wide enough for the widest status flag ("Not checked out") and the
+       Diff/Log row tools — narrower and the pill spills over the size column. */
+    status: 120,
     revision: 70,
     author: 100,
     date: 100,
@@ -331,17 +357,21 @@ export function FileExplorer() {
   const {
     childCommits,
     deepStatusData,
+    deepStatusError,
     effectiveRepoRoot,
     effectiveUrl,
     error,
     isLoadingDeep,
     isLoadingFiles,
     isLoadingStatus,
+    isShowingCachedDeepStatus,
     isVersioned,
     parentPath,
     rawFiles,
     refetch,
+    retrySvnDetails,
     statusData,
+    svnDetailsError,
     svnInfo,
     workingCopyContext,
     workingCopyUpgradeStatus,
@@ -352,7 +382,7 @@ export function FileExplorer() {
     if (!path || path === 'DRIVES://') return;
 
     return window.api.fs.onDeepStatusProgress((progress) => {
-      if (progress.path !== path) return;
+      if (normalizeStatusPath(progress.path) !== normalizeStatusPath(path)) return;
       setDeepStatusProgress(progress);
     });
   }, [path]);
@@ -380,8 +410,8 @@ export function FileExplorer() {
           type: 'info',
           message: 'Working copy upgraded successfully.',
         });
-        queryClient.invalidateQueries({ queryKey: ['svn:workingCopyUpgradeStatus', path] });
-        queryClient.invalidateQueries({ queryKey: ['svn:info', path] });
+        queryClient.invalidateQueries({ queryKey: svnWorkingCopyUpgradeStatus(path) });
+        queryClient.invalidateQueries({ queryKey: svnInfoKey(path) });
         invalidateCurrentPath();
       } else {
         await showAppMessage({
@@ -446,7 +476,7 @@ export function FileExplorer() {
   ]);
 
   const { data: storedCreds } = useQuery({
-    queryKey: ['auth', effectiveRepoRoot],
+    queryKey: authSession(effectiveRepoRoot ?? ''),
     queryFn: async () => {
       if (!effectiveRepoRoot) return null;
       try {
@@ -661,7 +691,7 @@ export function FileExplorer() {
     if (folderChangeCounts && folderChangeCounts.size > 0) {
       list = list.map((entry) => {
         if (!entry.isDirectory) return entry;
-        const key = entry.path.replace(/\\/g, '/').replace(/\/+$/, '');
+        const key = normalizeStatusPath(entry.path);
         const count = folderChangeCounts.get(key);
         return count ? { ...entry, childChangeCount: count } : entry;
       });
@@ -746,6 +776,23 @@ export function FileExplorer() {
     invalidateCurrentPath,
     selectedPaths
   );
+
+  /*
+   * Mixed-revision detection, for the banner below the toolbar. Both inputs
+   * are reads this surface already made (`fs:getDeepStatus` for every changed
+   * item in the tree, `svn:childCommits` for the immediate children), so the
+   * derivation costs no SVN call; `svnInfo.revision` anchors it as the
+   * folder's own BASE revision.
+   */
+  const mixedRevisionItems = useMemo(
+    () => buildMixedRevisionItems({ deepStatusData, childCommits, directoryPath: path }),
+    [deepStatusData, childCommits, path]
+  );
+  const mixedRevisions = useMixedRevisions({
+    baseRevision: svnInfo?.revision,
+    items: mixedRevisionItems,
+  });
+
   const operationContextRef = useRef({ actions, path, queryClient, selectedEntry });
 
   useEffect(() => {
@@ -775,8 +822,14 @@ export function FileExplorer() {
     setSwitchPath,
   });
 
-  // Virtualizer — row height matches the prototype's `.crow` (38px, 30px compact)
-  const rowHeight = settings.compactFileRows ? FILE_ROW_HEIGHT_COMPACT : FILE_ROW_HEIGHT;
+  /*
+   * Virtualizer — the scroll math must match the height the rows paint. The
+   * legacy "compact file rows" setting (30px) wins when it is on; otherwise the
+   * density ladder (`--row-height`, mirrored in lib/density.ts) decides, so
+   * comfortable is 38px exactly as before and compact tracks the setting.
+   */
+  const density = useDensity();
+  const rowHeight = settings.compactFileRows ? FILE_ROW_HEIGHT_COMPACT : ROW_HEIGHTS[density];
   const virtualizer = useVirtualizer({
     count: filteredEntries.length,
     getScrollElement: () => parentRef.current,
@@ -800,8 +853,8 @@ export function FileExplorer() {
     // the denial cached before the native picker granted access so both the
     // directory listing and its metadata are fetched again immediately.
     await Promise.all([
-      queryClient.resetQueries({ queryKey: ['fs:listDirectory', selectedPath], exact: true }),
-      queryClient.resetQueries({ queryKey: ['fs:getDirectoryMetadata', selectedPath] }),
+      queryClient.resetQueries({ queryKey: fsListDirectory(selectedPath), exact: true }),
+      queryClient.resetQueries({ queryKey: fsGetDirectoryMetadata(selectedPath) }),
     ]);
     handleNavigate(selectedPath);
   }, [handleNavigate, path, queryClient]);
@@ -870,7 +923,7 @@ export function FileExplorer() {
         if (!confirmed) return;
         await window.api.svn.unversion([entry.path]);
         invalidateCurrentPath();
-        queryClient.invalidateQueries({ queryKey: ['svn:list'] });
+        queryClient.invalidateQueries({ queryKey: svnListFamily() });
       },
       onExclude: async (entry: SvnStatusEntry) => {
         // A right-click inside a multi-selection removes the whole selection,
@@ -911,11 +964,11 @@ export function FileExplorer() {
           }
         }
         invalidateCurrentPath();
-        queryClient.invalidateQueries({ queryKey: ['svn:list'] });
-        queryClient.invalidateQueries({ queryKey: ['fs:listDirectory'] });
+        queryClient.invalidateQueries({ queryKey: svnListFamily() });
+        queryClient.invalidateQueries({ queryKey: fsListDirectory() });
         // Re-read which children are excluded, so what was just removed comes
         // back as a "Not checked out" row instead of vanishing from the view.
-        queryClient.invalidateQueries({ queryKey: ['svn:childCommits'] });
+        queryClient.invalidateQueries({ queryKey: svnChildCommits() });
       },
       onAdd: async () => {
         if (selectedEntry) await actions.handleAddSelected();
@@ -1163,7 +1216,7 @@ export function FileExplorer() {
           );
           if (result.success) {
             invalidateCurrentPath();
-            queryClient.invalidateQueries({ queryKey: ['svn:list'] });
+            queryClient.invalidateQueries({ queryKey: svnListFamily() });
           }
           return result;
         } catch (err) {
@@ -1178,7 +1231,7 @@ export function FileExplorer() {
           const result = await window.api.svn.updateItem(entry.path);
           if (result.success) {
             invalidateCurrentPath();
-            queryClient.invalidateQueries({ queryKey: ['svn:list'] });
+            queryClient.invalidateQueries({ queryKey: svnListFamily() });
           }
           return result;
         } catch (err) {
@@ -1257,7 +1310,7 @@ export function FileExplorer() {
       }
 
       invalidateCurrentPath();
-      queryClient.invalidateQueries({ queryKey: ['svn:list'] });
+      queryClient.invalidateQueries({ queryKey: svnListFamily() });
       return { success: true as const, revision };
     },
     [
@@ -1352,7 +1405,7 @@ export function FileExplorer() {
       // are all stale.
       clearSelection();
       invalidateCurrentPath();
-      queryClient.invalidateQueries({ queryKey: ['svn:list'] });
+      queryClient.invalidateQueries({ queryKey: svnListFamily() });
     } catch (err) {
       await showAppMessage({
         type: 'error',
@@ -1403,7 +1456,13 @@ export function FileExplorer() {
   const isFetching =
     isLoadingStatus || isLoadingDeep || isLoadingNotCheckedOut || actions.isUpdating;
   const deepStatusMessage = useMemo(() => {
+    if (deepStatusError) {
+      return isShowingCachedDeepStatus
+        ? 'Folder scan failed. Showing the last scan.'
+        : 'Folder status scan failed';
+    }
     if (!isLoadingDeep && deepStatusProgress?.phase !== 'complete') return null;
+    if (isShowingCachedDeepStatus) return 'Showing the last scan while checking folder status...';
     if (!deepStatusProgress) return isLoadingDeep ? 'Calculating folder status...' : null;
 
     switch (deepStatusProgress.phase) {
@@ -1412,15 +1471,41 @@ export function FileExplorer() {
       case 'running':
         return `Calculating folder status... ${Math.max(1, Math.round(deepStatusProgress.elapsedMs / 1000))}s`;
       case 'complete':
-        return deepStatusProgress.filesFound !== undefined
-          ? `Folder status indexed ${deepStatusProgress.filesFound} changes`
-          : null;
+        return 'Folder status checked';
       case 'cancelled':
         return null;
       case 'error':
         return 'Folder status scan failed';
     }
-  }, [deepStatusProgress, isLoadingDeep]);
+  }, [deepStatusError, deepStatusProgress, isLoadingDeep, isShowingCachedDeepStatus]);
+
+  const modificationsDialog = modificationsPath && (
+    <Suspense fallback={<DialogLoader />}>
+      <ModificationsView
+        key={modificationsPath}
+        path={modificationsPath}
+        onClose={closeModifications}
+        onDiff={(targetPath) => {
+          closeModifications();
+          setDiffViewerPath(targetPath);
+        }}
+        onLog={(targetPath) => {
+          closeModifications();
+          setLogViewerPath(targetPath);
+        }}
+        onReveal={(targetPath) => {
+          void window.api.fs.getParent(targetPath).then((targetParentPath) => {
+            setModificationsPath(null);
+            void navigate({ to: '/files', search: { path: targetParentPath ?? targetPath } });
+          });
+        }}
+        onResolve={(entry) => {
+          closeModifications();
+          setResolveEntry(entry);
+        }}
+      />
+    </Suspense>
+  );
 
   // Empty state - show when no path is set
   if (!path) {
@@ -1446,22 +1531,28 @@ export function FileExplorer() {
   }
 
   if (isLoading) {
-    return (
+    const loading = (
       <div className="flex-1 flex flex-col">
         <div className="h-[--toolbar-height] flex-none animate-pulse border-b border-border bg-bg" />
         <RouteState
           variant="loading"
           title="Loading Directory"
-          description="Fetching files and SVN status."
+          description="Fetching files."
           className="flex-1"
         />
       </div>
+    );
+    return (
+      <>
+        {loading}
+        {modificationsDialog}
+      </>
     );
   }
 
   if (error) {
     const approvalRequired = (error as Error).message.includes('selected through ShellySVN');
-    return (
+    const directoryError = (
       <div className="flex-1 flex flex-col">
         <div className="h-[--toolbar-height] flex-none border-b border-border bg-bg" />
         <RouteState
@@ -1480,6 +1571,12 @@ export function FileExplorer() {
           className="flex-1"
         />
       </div>
+    );
+    return (
+      <>
+        {directoryError}
+        {modificationsDialog}
+      </>
     );
   }
 
@@ -1500,7 +1597,7 @@ export function FileExplorer() {
           localPath={path}
           onSwitched={() => {
             invalidateCurrentPath();
-            queryClient.invalidateQueries({ queryKey: ['svn:info', path] });
+            queryClient.invalidateQueries({ queryKey: svnInfoKey(path) });
           }}
           onCreateBranch={() => window.dispatchEvent(new CustomEvent(SVN_EVENTS.BRANCH_TAG))}
           onCreateTag={() => window.dispatchEvent(new CustomEvent(SVN_EVENTS.TAG))}
@@ -1509,7 +1606,7 @@ export function FileExplorer() {
     />
   );
 
-  return (
+  const explorer = (
     <div className="h-full flex overflow-hidden relative">
       {/* Folder tree — the working copy's directory hierarchy, lazily listed */}
       {showTreePane && (
@@ -1563,8 +1660,8 @@ export function FileExplorer() {
           onExplorerViewModeChange={(mode) => void updateSettings({ explorerViewMode: mode })}
           onRefresh={() => {
             invalidateCurrentPath();
-            queryClient.invalidateQueries({ queryKey: ['fs:isVersioned', path] });
-            queryClient.invalidateQueries({ queryKey: ['svn:workingCopyUpgradeStatus', path] });
+            queryClient.invalidateQueries({ queryKey: fsIsVersioned(path) });
+            queryClient.invalidateQueries({ queryKey: svnWorkingCopyUpgradeStatus(path) });
           }}
           onUpdate={actions.handleUpdate}
           onCommit={actions.handleCommit}
@@ -1623,6 +1720,22 @@ export function FileExplorer() {
           onShowNotes={() => setShowNotes(true)}
         />
 
+        {svnDetailsError && !isLoadingStatus && (
+          <div className="flex items-center gap-3 px-4 py-2 bg-warning/10 border-b border-warning/30">
+            <AlertCircle className="size-4 shrink-0 text-warning" aria-hidden="true" />
+            <span className="text-sm" role="status">
+              Could not load SVN details for this folder.
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void retrySvnDetails()}
+            >
+              Retry SVN details
+            </button>
+          </div>
+        )}
+
         {actions.operationProgress && (
           <div className="border-b border-border bg-bg-secondary px-4 py-2">
             <ProgressIndicator
@@ -1663,6 +1776,17 @@ export function FileExplorer() {
             </button>
           </div>
         )}
+
+        {/*
+         * Mixed-revision state: proven by the derivation above, resolved by
+         * the same update action the toolbar's Update runs, dismissed per
+         * revision range (see MixedRevisionBanner).
+         */}
+        <MixedRevisionBanner
+          summary={mixedRevisions}
+          onUpdateToHead={() => void actions.handleUpdate()}
+          isUpdating={actions.isUpdating}
+        />
 
         {explorerViewMode === 'miller' && (
           <div className="relative flex-1 min-h-0 min-w-0">
@@ -2019,7 +2143,7 @@ export function FileExplorer() {
                 includeParents: false,
                 scope: 'directory',
               });
-              queryClient.invalidateQueries({ queryKey: ['svn:info', path] });
+              queryClient.invalidateQueries({ queryKey: svnInfoKey(path) });
             }}
           />
         </Suspense>
@@ -2086,7 +2210,7 @@ export function FileExplorer() {
                 includeParents: false,
                 scope: 'directory',
               });
-              queryClient.invalidateQueries({ queryKey: ['svn:info', path] });
+              queryClient.invalidateQueries({ queryKey: svnInfoKey(path) });
             }}
           />
         </Suspense>
@@ -2125,6 +2249,9 @@ export function FileExplorer() {
           />
         </Suspense>
       )}
+
+      {/* Changelist grouping suggestions — self-contained entry (#65) */}
+      <ChangelistSuggestionsEntry workingCopyPath={path} />
 
       {/* Create Patch Dialog */}
       {createPatchPath && (
@@ -2284,33 +2411,6 @@ export function FileExplorer() {
       )}
 
       {/* Resolve Dialog */}
-      {modificationsPath && (
-        <Suspense fallback={<DialogLoader />}>
-          <ModificationsView
-            path={modificationsPath}
-            onClose={() => setModificationsPath(null)}
-            onDiff={(targetPath) => {
-              setModificationsPath(null);
-              setDiffViewerPath(targetPath);
-            }}
-            onLog={(targetPath) => {
-              setModificationsPath(null);
-              setLogViewerPath(targetPath);
-            }}
-            onReveal={(targetPath) => {
-              void window.api.fs.getParent(targetPath).then((targetParentPath) => {
-                setModificationsPath(null);
-                navigate({ to: '/files', search: { path: targetParentPath ?? targetPath } });
-              });
-            }}
-            onResolve={(entry) => {
-              setModificationsPath(null);
-              setResolveEntry(entry);
-            }}
-          />
-        </Suspense>
-      )}
-
       {resolveEntry && (
         <Suspense fallback={<DialogLoader />}>
           <ResolveDialog
@@ -2374,5 +2474,11 @@ export function FileExplorer() {
         </Suspense>
       )}
     </div>
+  );
+  return (
+    <>
+      {explorer}
+      {modificationsDialog}
+    </>
   );
 }

@@ -33,11 +33,25 @@ import {
   waitForWorkingCopyMutations,
 } from './services/svn-mutation-queue';
 import {
+  ensureSingleInstanceLock,
+  initializeAppLifecycle,
+  persistInterruptedWorkingCopyMutations,
+  registerAppLifecycleIpcHandlers,
+  registerPowerMonitorHandlers,
+} from './services/app-lifecycle';
+import { terminateAllSvnProcesses } from './services/svn-runner';
+import {
   cancelAllSvnProgressOperations,
   hasActiveSvnProgressOperations,
 } from './services/svn-progress';
 import { cancelAllUpdates } from './services/svn-working-copy';
 import { cancelAllAiCommitMessages } from './services/ai-commit-message';
+import {
+  DEFAULT_WINDOW_HEIGHT,
+  DEFAULT_WINDOW_WIDTH,
+  restoreMainWindowGeometry,
+  trackMainWindowGeometry,
+} from './window-geometry';
 
 let mainWindow: BrowserWindow | null = null;
 let shutdownPromise: Promise<void> | null = null;
@@ -45,6 +59,18 @@ let quitApproved = false;
 let quitPromptOpen = false;
 const isSmokeTest = process.argv.includes('--smoke-test');
 const MIN_PACKAGED_BINARY_SIZE_BYTES = 1024;
+
+// Acquire the OS-level single-instance lock before anything else so a second
+// launch hands off to this instance (focus + deep-link relay) instead of
+// racing it for working-copy mutations. Electron treats a repeated request
+// from the same process as granted, so the protocol handler's own lock use
+// on Windows/Linux stays compatible.
+const gotSingleInstanceLock = ensureSingleInstanceLock({
+  getMainWindow: () => mainWindow,
+});
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
 
 function getTrustedRendererUrl(): string {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -107,11 +133,16 @@ function runSmokeTest(): number {
   return 0;
 }
 
-function createWindow(): void {
+async function createWindow(): Promise<void> {
+  // Restore the per-monitor persisted geometry (#5): bounds are saved keyed by
+  // display id; a missing monitor or off-screen bounds fall back to defaults.
+  const geometry = await restoreMainWindowGeometry();
+
   // Create the browser window
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    width: geometry.bounds?.width ?? DEFAULT_WINDOW_WIDTH,
+    height: geometry.bounds?.height ?? DEFAULT_WINDOW_HEIGHT,
+    ...(geometry.bounds ? { x: geometry.bounds.x, y: geometry.bounds.y } : {}),
     minWidth: 900,
     minHeight: 600,
     show: false,
@@ -139,6 +170,13 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
+  if (geometry.maximized) {
+    mainWindow.maximize();
+  }
+
+  // Save bounds (debounced on move/resize, flushed on close), keyed by display.
+  trackMainWindowGeometry(mainWindow);
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     openValidatedExternalUrl(details.url).catch((error) => {
       console.error('[SECURITY] Failed to open external URL:', error);
@@ -147,6 +185,12 @@ function createWindow(): void {
   });
 
   installRendererSecurityGuards(mainWindow.webContents, getTrustedRendererUrl());
+
+  // The devtools fuse is the primary control in packaged builds; this is the
+  // runtime backstop if devtools still open outside development.
+  mainWindow.webContents.on('devtools-opened', () => {
+    if (!is.dev) mainWindow?.webContents.closeDevTools();
+  });
 
   // HMR for renderer base on electron-vite cli
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -164,6 +208,9 @@ function shutdownApplicationServices(): Promise<void> {
     stopLocalStatusServer(),
     shutdownSharedWorkerPool(),
     cancelAllAiCommitMessages(),
+    // Safety net for any spawned SVN child no cancel path owned: SIGTERM,
+    // then a bounded SIGKILL escalation.
+    terminateAllSvnProcesses(),
   ]).then(() => undefined);
   getUpdateService().dispose();
   return shutdownPromise;
@@ -171,6 +218,9 @@ function shutdownApplicationServices(): Promise<void> {
 
 // Quit when all windows are closed, except on macOS
 app.whenReady().then(async () => {
+  // A second instance holds the lock: this process is quitting quietly and
+  // must not register handlers or create windows.
+  if (!gotSingleInstanceLock) return;
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.shellysvn');
 
@@ -197,6 +247,7 @@ app.whenReady().then(async () => {
   registerWebhookHandlers();
   registerUpdaterHandlers();
   registerAiHandlers(ipcMain);
+  registerAppLifecycleIpcHandlers();
   startLocalStatusServer(app.getPath('userData')).catch((error) => {
     console.error('[StatusService] Failed to start local status server:', error);
   });
@@ -244,12 +295,14 @@ app.whenReady().then(async () => {
     console.error('[approved-paths] Bootstrap failed:', error);
   }
 
-  createWindow();
+  void createWindow();
+  registerPowerMonitorHandlers();
+  void initializeAppLifecycle();
   void getUpdateService().initialize(shutdownApplicationServices);
 
   app.on('activate', () => {
     // On macOS, re-create window when dock icon is clicked
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
   });
 });
 
@@ -288,6 +341,9 @@ app.on('before-quit', (event) => {
   void prompt
     .then(async ({ response }) => {
       if (response !== 1) return;
+      // Journal the in-flight mutations before cancelling them so the next
+      // launch can offer recovery for exactly those working copies.
+      persistInterruptedWorkingCopyMutations('quit-cancelled-operations');
       beginWorkingCopyMutationShutdown();
       cancelAllUpdates();
       cancelAllSvnProgressOperations();

@@ -16,6 +16,7 @@ import {
   createExternalApi,
   createExternalToolsApi,
   createFsApi,
+  createLifecycleApi,
   createMonitorApi,
   createUpdaterApi,
 } from './api/native';
@@ -25,7 +26,7 @@ import { createAiApi } from './api/ai';
 const invokeIpc = createInvokeIpc(ipcRenderer);
 
 const api: ElectronAPI = {
-  ai: createAiApi(invokeIpc),
+  ai: createAiApi(invokeIpc, ipcRenderer),
   svn: createSvnApi(ipcRenderer, invokeIpc),
   external: createExternalApi(invokeIpc),
   externalTools: createExternalToolsApi(invokeIpc),
@@ -43,6 +44,7 @@ const api: ElectronAPI = {
   webhook: createWebhookApi(invokeIpc),
   shell: createShellApi(invokeIpc),
   deepLink: createDeepLinkApi(ipcRenderer),
+  lifecycle: createLifecycleApi(ipcRenderer, invokeIpc),
   notification: createNotificationApi(invokeIpc),
 };
 

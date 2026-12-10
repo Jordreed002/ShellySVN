@@ -1,5 +1,12 @@
 import type { IpcMainInvokeEvent } from 'electron';
-import type { SvnMergeOptions, SvnOperationRevision } from '@shared/types';
+import type {
+  SvnExportDepth,
+  SvnExportOptions,
+  SvnImportOptions,
+  SvnMergeOptions,
+  SvnNativeEol,
+  SvnOperationRevision,
+} from '@shared/types';
 import { runSvnText } from './svn-executor';
 import { runSvnOperationWithProgress } from './svn-progress';
 import { runSerializedWorkingCopyMutation } from './svn-mutation-queue';
@@ -10,7 +17,16 @@ import {
 } from './svn-network-context';
 import { parseSvnInfoXml } from '../svn/parsers';
 import { parseSvnStatusXml } from '../svn/parsers';
+import { requireSvnRevision } from '../utils/svn-revision';
 import { validateSvnTargets, withSvnTargets } from '../utils/svn-targets';
+import {
+  isChildUrl,
+  isSvnRepoUrl,
+  joinRepoUrl,
+  normalizeRepoUrl,
+  parentRepoUrl,
+  repoUrlEquals,
+} from '../utils/svn-url';
 
 type SvnCredentials = { username: string; password: string };
 
@@ -30,13 +46,66 @@ function parseUpdatedRevision(output: string): number | null {
   return match ? parseInt(match[1], 10) : null;
 }
 
+const EXPORT_DEPTHS: ReadonlySet<SvnExportDepth> = new Set([
+  'empty',
+  'files',
+  'immediates',
+  'infinity',
+]);
+const NATIVE_EOLS: ReadonlySet<SvnNativeEol> = new Set(['LF', 'CR', 'CRLF']);
+
+/**
+ * Append the optional export payload fields (`--depth`, `--ignore-externals`,
+ * `--native-eol`, `--force`) to an `svn export` argv. Pure validation: depth
+ * and native-eol values are checked against the closed sets SVN accepts so a
+ * hostile or stale renderer payload never reaches a spawn.
+ */
+export function appendExportOptions(args: string[], options?: SvnExportOptions): string[] {
+  if (!options) return args;
+  if (options.depth !== undefined) {
+    if (!EXPORT_DEPTHS.has(options.depth)) {
+      throw new Error(
+        `Invalid export depth "${options.depth}" — expected empty, files, immediates or infinity.`
+      );
+    }
+    args.push('--depth', options.depth);
+  }
+  if (options.ignoreExternals === true) args.push('--ignore-externals');
+  if (options.nativeEol !== undefined) {
+    if (!NATIVE_EOLS.has(options.nativeEol)) {
+      throw new Error(
+        `Invalid export native EOL "${options.nativeEol}" — expected LF, CR or CRLF.`
+      );
+    }
+    args.push('--native-eol', options.nativeEol);
+  }
+  if (options.force === true) args.push('--force');
+  return args;
+}
+
+/** Append the optional import payload field (`--no-ignore`) to an `svn import` argv. */
+function appendImportOptions(args: string[], options?: SvnImportOptions): string[] {
+  if (options?.noIgnore === true) args.push('--no-ignore');
+  return args;
+}
+
+function buildExportArgs(revision: string | undefined, options?: SvnExportOptions): string[] {
+  const args = ['export', '--non-interactive'];
+  if (revision) args.push('-r', requireSvnRevision(revision, 'export revision'));
+  return appendExportOptions(args, options);
+}
+
+function buildImportArgs(message: string, options?: SvnImportOptions): string[] {
+  return appendImportOptions(['import', '-m', message, '--non-interactive'], options);
+}
+
 export async function exportRepository(
   url: string,
   path: string,
-  revision?: string
+  revision?: string,
+  options?: SvnExportOptions
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output: string }> {
-  const args = ['export', '--non-interactive'];
-  if (revision) args.push('-r', revision);
+  const args = buildExportArgs(revision, options);
   const output = await runSvnText(withSvnTargets(args, [url, path]));
   const match = output.match(/Exported revision (\d+)\./);
   return {
@@ -51,26 +120,24 @@ export async function exportRepositoryWithProgress(
   operationId: string,
   url: string,
   path: string,
-  revision?: string
+  revision?: string,
+  options?: SvnExportOptions
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string; error?: string }> {
-  const args = ['export', '--non-interactive'];
-  if (revision) args.push('-r', revision);
   return runSvnOperationWithProgress(
     event,
     operationId,
     'export',
-    withSvnTargets(args, [url, path])
+    withSvnTargets(buildExportArgs(revision, options), [url, path])
   );
 }
 
 export async function importRepository(
   path: string,
   url: string,
-  message: string
+  message: string,
+  options?: SvnImportOptions
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output: string }> {
-  const output = await runSvnText(
-    withSvnTargets(['import', '-m', message, '--non-interactive'], [path, url])
-  );
+  const output = await runSvnText(withSvnTargets(buildImportArgs(message, options), [path, url]));
   return {
     success: true,
     revision: parseCommittedRevision(output),
@@ -83,28 +150,46 @@ export async function importRepositoryWithProgress(
   operationId: string,
   path: string,
   url: string,
-  message: string
+  message: string,
+  options?: SvnImportOptions
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string; error?: string }> {
   return runSvnOperationWithProgress(
     event,
     operationId,
     'import',
-    withSvnTargets(['import', '-m', message, '--non-interactive'], [path, url])
+    withSvnTargets(buildImportArgs(message, options), [path, url])
   );
 }
 
 export async function resolveConflict(
   path: string,
-  resolution: 'base' | 'mine-full' | 'theirs-full' | 'mine-conflict' | 'theirs-conflict' | 'working'
-): Promise<{ success: boolean }> {
+  resolution:
+    | 'base'
+    | 'mine-full'
+    | 'theirs-full'
+    | 'mine-conflict'
+    | 'theirs-conflict'
+    | 'working'
+    | 'incoming-deletion',
+  depth?: 'empty' | 'files' | 'immediates' | 'infinity'
+): Promise<{ success: boolean; error?: string }> {
   validateSvnTargets([path], 'Conflict target');
   const context = await getWorkingCopyContext(path);
   const workingCopyRoot = context?.workingCopyRoot ?? path;
   return runSerializedWorkingCopyMutation(workingCopyRoot, async () => {
-    await runSvnText(
-      withSvnTargets(['resolve', '--accept', resolution], [path]),
-      await getNetworkOptionsForWorkingCopyPath(path)
-    );
+    const networkOptions = await getNetworkOptionsForWorkingCopyPath(path);
+    if (resolution === 'incoming-deletion') {
+      // SVN exposes this only as `(a) Accept incoming deletion`; its help
+      // deliberately lists no corresponding --accept argument.
+      await runSvnText(withSvnTargets(['resolve'], [path]), {
+        ...networkOptions,
+        stdinInput: 'a',
+      });
+    } else {
+      const args = ['resolve', '--accept', resolution];
+      if (depth) args.push('--depth', depth);
+      await runSvnText(withSvnTargets(args, [path]), networkOptions);
+    }
     const statusXml = await runSvnText(
       withSvnTargets(['status', '--xml'], [path]),
       await getNetworkOptionsForWorkingCopyPath(path)
@@ -126,13 +211,17 @@ export async function switchWorkingCopy(
   revision?: string
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output: string }> {
   const args = ['switch'];
-  if (revision) args.push('-r', revision);
-  const output = await runSvnText(withSvnTargets(args, [url, path]));
-  return {
-    success: true,
-    revision: parseUpdatedRevision(output),
-    output,
-  };
+  if (revision) args.push('-r', requireSvnRevision(revision, 'switch revision'));
+  const targets = withSvnTargets(args, [url, path]);
+  // The queue resolves nested paths to their administrative working-copy root.
+  return runSerializedWorkingCopyMutation(path, async () => {
+    const output = await runSvnText(targets);
+    return {
+      success: true,
+      revision: parseUpdatedRevision(output),
+      output,
+    };
+  });
 }
 
 export async function copyRepositoryItem(
@@ -141,14 +230,18 @@ export async function copyRepositoryItem(
   message: string,
   credentials?: SvnCredentials
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string; error?: string }> {
-  const validationError = await validateCopyTarget(src, dst, message, credentials);
+  // Canonical URL targets (IDN/IPv6 hosts, percent-encoding, trailing
+  // slashes); working-copy sources pass through normalizeRepoUrl untouched.
+  const source = normalizeRepoUrl(src);
+  const destination = normalizeRepoUrl(dst);
+  const validationError = await validateCopyTarget(source, destination, message, credentials);
   if (validationError) {
     return { success: false, revision: null, error: validationError };
   }
 
   const args = withSvnTargets(
     ['copy', '-m', message.trim().replace(/\0/g, ''), '--non-interactive'],
-    [src, dst]
+    [source, destination]
   );
   const output = credentials ? await runSvnText(args, { credentials }) : await runSvnText(args);
   return {
@@ -169,8 +262,11 @@ export async function createRemoteFolder(
     return { success: false, revision: null, error: validationError };
   }
 
-  const targetUrl = buildRemoteChildUrl(parentUrl, folderName.trim());
-  await requireRepositoryTarget(parentUrl, 'Remote folder parent', credentials);
+  // folderName is a decoded single segment; joinRepoUrl percent-encodes it
+  // exactly once (a literal `%20` in a name becomes `%2520`).
+  const parent = normalizeRepoUrl(parentUrl);
+  const targetUrl = joinRepoUrl(parent, folderName.trim());
+  await requireRepositoryTarget(parent, 'Remote folder parent', credentials);
   const destinationError = await validateDestinationDoesNotExist(
     targetUrl,
     'Remote folder destination',
@@ -193,15 +289,16 @@ export async function deleteRemoteItem(
   message: string,
   credentials?: SvnCredentials
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string; error?: string }> {
-  const validationError = validateRemoteMutation(url, message, 'Remote delete');
+  const target = normalizeRepoUrl(url);
+  const validationError = validateRemoteMutation(target, message, 'Remote delete');
   if (validationError) {
     return { success: false, revision: null, error: validationError };
   }
 
-  await requireRepositoryTarget(url, 'Remote delete target', credentials);
+  await requireRepositoryTarget(target, 'Remote delete target', credentials);
 
   const args = ['delete', '-m', message.trim().replace(/\0/g, ''), '--non-interactive'];
-  const output = await runSvnText(withSvnTargets(args, [url]), { credentials });
+  const output = await runSvnText(withSvnTargets(args, [target]), { credentials });
   return {
     success: true,
     revision: parseCommittedRevision(output),
@@ -215,14 +312,16 @@ export async function moveRemoteItem(
   message: string,
   credentials?: SvnCredentials
 ): Promise<{ success: boolean; revision: SvnOperationRevision; output?: string; error?: string }> {
-  const validationError = validateRemoteMove(srcUrl, dstUrl, message);
+  const source = normalizeRepoUrl(srcUrl);
+  const destination = normalizeRepoUrl(dstUrl);
+  const validationError = validateRemoteMove(source, destination, message);
   if (validationError) {
     return { success: false, revision: null, error: validationError };
   }
 
-  const sourceIdentity = await requireRepositoryTarget(srcUrl, 'Remote move source', credentials);
+  const sourceIdentity = await requireRepositoryTarget(source, 'Remote move source', credentials);
   const parentIdentity = await requireRepositoryTarget(
-    getRemoteParentUrl(dstUrl),
+    parentRepoUrl(destination),
     'Remote move destination parent',
     credentials
   );
@@ -231,7 +330,7 @@ export async function moveRemoteItem(
     return { success: false, revision: null, error: identityError };
   }
   const destinationError = await validateDestinationDoesNotExist(
-    dstUrl,
+    destination,
     'Remote move destination',
     credentials
   );
@@ -240,7 +339,7 @@ export async function moveRemoteItem(
   }
 
   const args = ['move', '-m', message.trim().replace(/\0/g, ''), '--non-interactive'];
-  const output = await runSvnText(withSvnTargets(args, [srcUrl, dstUrl]), { credentials });
+  const output = await runSvnText(withSvnTargets(args, [source, destination]), { credentials });
   return {
     success: true,
     revision: parseCommittedRevision(output),
@@ -272,7 +371,7 @@ async function validateCopyTarget(
 
   const sourceIdentity = await requireRepositoryTarget(src, 'Branch/tag source', credentials);
   const parentIdentity = await requireRepositoryTarget(
-    getRemoteParentUrl(dst),
+    parentRepoUrl(dst),
     'Branch/tag destination parent',
     credentials
   );
@@ -341,24 +440,13 @@ function isMissingTargetError(error: unknown): boolean {
   return /\b(?:E160013|E200009|W160013)\b|\bnot found\b|does not exist/i.test(message);
 }
 
-function getRemoteParentUrl(value: string): string {
-  const url = new URL(value);
-  const segments = url.pathname.split('/').filter(Boolean);
-  if (segments.length === 0) {
-    return url.toString();
-  }
-  segments.pop();
-  url.pathname = `/${segments.join('/')}`;
-  return url.toString().replace(/\/$/, '');
-}
-
 function hasUnsafePathText(value: string): boolean {
   return /[\0\r\n]/.test(value);
 }
 
 function isValidSvnTarget(value: string): boolean {
   return (
-    isValidSvnUrl(value) ||
+    isSvnRepoUrl(value) ||
     /^[a-zA-Z]:[\\/]/.test(value) ||
     value.startsWith('/') ||
     value.startsWith('\\\\')
@@ -366,12 +454,7 @@ function isValidSvnTarget(value: string): boolean {
 }
 
 function isValidSvnUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:', 'svn:', 'svn+ssh:', 'file:'].includes(url.protocol);
-  } catch {
-    return false;
-  }
+  return isSvnRepoUrl(value);
 }
 
 function validateRemoteFolder(
@@ -438,25 +521,15 @@ function validateRemoteMove(srcUrl: string, dstUrl: string, message: string): st
     return 'Remote move destination must not contain control characters.';
   }
 
-  if (srcUrl === dstUrl) {
+  if (repoUrlEquals(srcUrl, dstUrl)) {
     return 'Remote move destination must be different from the source.';
   }
 
-  const source = new URL(srcUrl);
-  const destination = new URL(dstUrl);
-
-  const sourcePath = source.pathname.replace(/\/+$/, '');
-  const destinationPath = destination.pathname.replace(/\/+$/, '');
-  if (destinationPath.startsWith(`${sourcePath}/`)) {
+  if (isChildUrl(srcUrl, dstUrl)) {
     return 'A repository folder cannot be moved inside itself.';
   }
 
   return null;
-}
-
-function buildRemoteChildUrl(parentUrl: string, folderName: string): string {
-  const separator = parentUrl.endsWith('/') ? '' : '/';
-  return `${parentUrl}${separator}${encodeURIComponent(folderName)}`;
 }
 
 export async function mergeRepositoryRange(

@@ -227,6 +227,7 @@ describe('useCommitDialogController file selection and filtering', () => {
     }
     expect(screen.getByRole('dialog', { name: /commit changes/i })).toBeTruthy();
     expect(screen.getByRole('status', { name: /loading files/i })).toBeTruthy();
+    expect(window.api.fs.getDeepStatus).not.toHaveBeenCalled();
   });
 
   it('refetches status when opened even if an empty status result is cached', async () => {
@@ -263,12 +264,14 @@ describe('useCommitDialogController file selection and filtering', () => {
       expect(status).toHaveBeenCalled();
       expect(result.current.files).toHaveLength(statusEntries.length);
     });
+    expect(window.api.fs.getDeepStatus).not.toHaveBeenCalled();
   });
 
   it('falls back to deep status when SVN status returns no entries', async () => {
+    const pendingStatus = Promise.withResolvers<{ entries: never[] }>();
     window.api = {
       svn: {
-        status: vi.fn().mockResolvedValue({ entries: [] }),
+        status: vi.fn().mockReturnValue(pendingStatus.promise),
         diff: vi.fn(),
       },
       fs: {
@@ -304,12 +307,48 @@ describe('useCommitDialogController file selection and filtering', () => {
       { wrapper: createWrapper() }
     );
 
+    expect(window.api.fs.getDeepStatus).not.toHaveBeenCalled();
+    act(() => pendingStatus.resolve({ entries: [] }));
     await waitFor(() => {
       expect(result.current.files.map((file) => file.path)).toEqual([
         'C:\\wc\\src\\modified.ts',
         'C:\\wc\\src\\added.ts',
       ]);
     });
+    expect(window.api.fs.getDeepStatus).toHaveBeenCalledOnce();
     expect(result.current.selectedCount).toBe(2);
+  });
+
+  it('invalidates the shared snapshot before a manual refresh reads status', async () => {
+    const invalidation = Promise.withResolvers<void>();
+    const invalidateStatusSnapshot = vi.fn().mockReturnValue(invalidation.promise);
+    const status = vi.fn().mockResolvedValue({ entries: statusEntries });
+    window.api = {
+      ...window.api,
+      svn: { ...window.api.svn, status },
+      fs: { ...window.api.fs, invalidateStatusSnapshot },
+    };
+    const workingCopyPath = 'C:\\wc';
+    const { result } = renderHook(
+      () =>
+        useCommitDialogController({
+          isOpen: true,
+          workingCopyPath,
+          onClose: vi.fn(),
+          onSubmit: vi.fn(),
+        }),
+      { wrapper: createWrapper() }
+    );
+    await waitFor(() => expect(result.current.files).toHaveLength(statusEntries.length));
+
+    await act(async () => {
+      const refreshed = result.current.refreshStatus();
+      expect(invalidateStatusSnapshot).toHaveBeenCalledWith(workingCopyPath);
+      expect(status).toHaveBeenCalledOnce();
+      invalidation.resolve();
+      await refreshed;
+    });
+
+    expect(status).toHaveBeenCalledTimes(2);
   });
 });

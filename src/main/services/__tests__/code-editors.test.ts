@@ -9,8 +9,18 @@ import { delimiter, join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawn = vi.hoisted(() => vi.fn());
-const spawnSync = vi.hoisted(() => vi.fn(() => ({ stdout: '' })));
-vi.mock('child_process', () => ({ spawn, spawnSync }));
+const execFile = vi.hoisted(() =>
+  vi.fn<
+    (
+      file: string,
+      args: string[],
+      options: unknown,
+      callback: (error: Error | null, stdout: string) => void
+    ) => void
+  >()
+);
+vi.mock('child_process', () => ({ spawn, execFile }));
+vi.mock('electron', () => ({ app: {}, shell: {} }));
 
 const customTools = vi.hoisted(() => ({ value: [] as unknown[] }));
 vi.mock('../../settings-manager', () => ({
@@ -47,7 +57,10 @@ function fakeNonExecutable(name: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  spawnSync.mockReturnValue({ stdout: '' });
+  execFile.mockImplementation((_file, _args, _options, callback) => {
+    queueMicrotask(() => callback(null, ''));
+  });
+  vi.stubEnv('SHELL', '/bin/sh');
   resetCodeEditorCacheForTests();
   // Otherwise the answer depends on what is installed on this machine.
   setEditorSearchDirectoriesForTests([]);
@@ -72,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.PATH = originalPath;
+  vi.unstubAllEnvs();
   setEditorSearchDirectoriesForTests(null);
 });
 
@@ -121,7 +135,7 @@ describe('listCodeEditors', () => {
    * editor in `/usr/local/bin` looked uninstalled and the menu was empty.
    *
    * Windows is skipped here: it has no login-shell PATH discovery (the GUI
-   * PATH is taken as-is), so the spawnSync contract these tests assert does
+   * PATH is taken as-is), so the execFile contract these tests assert does
    * not apply. Windows resolution is covered in the describe block below.
    */
   describe.skipIf(process.platform === 'win32')('login-shell PATH discovery (POSIX)', () => {
@@ -129,15 +143,18 @@ describe('listCodeEditors', () => {
       fakeExecutable('code');
       // What a Finder-launched app actually sees.
       process.env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
-      spawnSync.mockReturnValue({ stdout: `/usr/bin:${binDir}\n` });
+      execFile.mockImplementation((_file, _args, _options, callback) => {
+        queueMicrotask(() => callback(null, `/usr/bin:${binDir}\n`));
+      });
 
       const editors = await listCodeEditors({ refresh: true });
 
       expect(editors.map((editor) => editor.id)).toEqual(['vscode']);
-      expect(spawnSync).toHaveBeenCalledWith(
+      expect(execFile).toHaveBeenCalledWith(
         process.env.SHELL,
         ['-ilc', 'printf %s "$PATH"'],
-        expect.objectContaining({ timeout: 3000 })
+        expect.objectContaining({ timeout: 3000 }),
+        expect.any(Function)
       );
     });
 
@@ -145,13 +162,13 @@ describe('listCodeEditors', () => {
       await listCodeEditors({ refresh: true });
       await listCodeEditors({ refresh: true });
 
-      expect(spawnSync).toHaveBeenCalledTimes(1);
+      expect(execFile).toHaveBeenCalledTimes(1);
     });
 
     it('still works when the login shell cannot be read', async () => {
       fakeExecutable('code');
-      spawnSync.mockImplementation(() => {
-        throw new Error('no shell here');
+      execFile.mockImplementation((_file, _args, _options, callback) => {
+        queueMicrotask(() => callback(new Error('no shell here'), ''));
       });
 
       await expect(listCodeEditors({ refresh: true })).resolves.toMatchObject([{ id: 'vscode' }]);
@@ -347,7 +364,7 @@ describe('Windows editor resolution', () => {
 
     await listCodeEditors({ refresh: true });
 
-    expect(spawnSync).not.toHaveBeenCalled();
+    expect(execFile).not.toHaveBeenCalled();
   });
 
   it('falls back to the default extension set when PATHEXT is unset', async () => {

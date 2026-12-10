@@ -1,18 +1,74 @@
-import { XMLParser } from 'fast-xml-parser';
+import type { X2jOptions, XMLParser } from 'fast-xml-parser';
+import { XMLParser as FxpXMLParser } from 'fast-xml-parser';
+import {
+  SVN_XML_LIMITS,
+  SvnXmlInputError,
+  decodeSvnXmlEntities,
+  parseSvnXmlWithGuards,
+} from '@shared/svn-parsers';
 
-const svnXmlParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: '@_',
-  textNodeName: '#text',
+/**
+ * Hardened XML parser factory for every fast-xml-parser call site in the
+ * main process. All SVN CLI XML must go through here (or through
+ * `@shared/svn-parsers`, which shares the same guard implementation).
+ *
+ * Security properties:
+ * - `processEntities: false` is forced regardless of the options passed:
+ *   fast-xml-parser never resolves external entities by design, and with
+ *   entity processing off, DOCTYPE/ENTITY declarations (billion laughs,
+ *   quadratic blowup) stay inert text. The well-known five XML entities are
+ *   decoded afterwards by the shared sanitizer, so benign `&amp;`-style
+ *   values decode exactly as before.
+ * - Input guards (shared `parseSvnXmlWithGuards`): max total size, null-byte
+ *   rejection, and a nesting depth pre-scan — see SVN_XML_LIMITS for the
+ *   rationale vs 100k-file working copies.
+ * - Post-parse walk: caps attribute values/text nodes and decodes entities.
+ *
+ * Guard violations throw {@link SvnXmlInputError}; every existing call site
+ * already wraps `parse` in try/catch and maps failures to its established
+ * error shape, so hostile input degrades to a controlled error, never a
+ * crash.
+ */
+export type SvnXmlParserOptions = Omit<
+  X2jOptions,
+  'processEntities' | 'ignoreAttributes' | 'textNodeName' | 'parseTagValue'
+>;
+
+export interface SvnXmlParser {
+  parse<T = unknown>(xml: string): T;
+}
+
+export function createSvnXmlParser(options: SvnXmlParserOptions = {}): SvnXmlParser {
+  const parser: XMLParser = new FxpXMLParser({
+    ignoreAttributes: false,
+    attributeNamePrefix: '@_',
+    textNodeName: '#text',
+    parseTagValue: false,
+    allowBooleanAttributes: true,
+    ...options,
+    // Forced last: entity expansion can never be re-enabled by a call site.
+    processEntities: false,
+  });
+
+  return {
+    parse<T = unknown>(xml: string): T {
+      return parseSvnXmlWithGuards(parser, xml) as T;
+    },
+  };
+}
+
+export { SVN_XML_LIMITS, SvnXmlInputError, decodeSvnXmlEntities };
+
+const svnXmlParser = createSvnXmlParser({
   parseAttributeValue: true,
   trimValues: false,
-  parseTagValue: false,
-  allowBooleanAttributes: true,
 });
 
 export interface SvnStatusXmlEntry {
   path: string;
   item: string;
+  props?: string;
+  treeConflicted?: boolean;
   revision?: number;
   author?: string;
   changelist?: string;
@@ -71,12 +127,15 @@ function optionalNumber(value: number | string | undefined): number | undefined 
   return Number.isNaN(parsed) ? undefined : parsed;
 }
 
-export function parseSvnStatusEntriesXml(xml: string): SvnStatusXmlEntry[] {
+export function parseSvnStatusEntriesXml(xml: string, strict = false): SvnStatusXmlEntry[] {
   try {
     type StatusEntry = {
       '@_path'?: string;
       'wc-status'?: {
         '@_item'?: string;
+        '@_props'?: string;
+        '@_tree-conflicted'?: boolean | string;
+        'tree-conflict'?: unknown;
         '@_revision'?: number;
         commit?: { '@_revision'?: number; author?: string };
       };
@@ -84,30 +143,34 @@ export function parseSvnStatusEntriesXml(xml: string): SvnStatusXmlEntry[] {
     };
     const parsed = svnXmlParser.parse(xml) as {
       status?: {
-        target?: {
-          entry?: StatusEntry | StatusEntry[];
-          changelist?:
-            | { '@_name'?: string; entry?: StatusEntry | StatusEntry[] }
-            | Array<{ '@_name'?: string; entry?: StatusEntry | StatusEntry[] }>;
-        };
+        target?: StatusTarget | StatusTarget[];
         changelist?:
           | { '@_name'?: string; entry?: StatusEntry | StatusEntry[] }
           | Array<{ '@_name'?: string; entry?: StatusEntry | StatusEntry[] }>;
       };
     };
+    type StatusTarget = {
+      entry?: StatusEntry | StatusEntry[];
+      changelist?:
+        | { '@_name'?: string; entry?: StatusEntry | StatusEntry[] }
+        | Array<{ '@_name'?: string; entry?: StatusEntry | StatusEntry[] }>;
+    };
 
-    const target = parsed.status?.target;
-    const entries: Array<{ entry: StatusEntry; changelist?: string }> = asArray(target?.entry).map(
-      (entry) => ({ entry })
+    const targets = asArray(parsed.status?.target);
+    const entries: Array<{ entry: StatusEntry; changelist?: string }> = targets.flatMap((target) =>
+      asArray(target.entry).map((entry) => ({ entry }))
     );
     for (const changelist of [
-      ...asArray(target?.changelist),
+      ...targets.flatMap((target) => asArray(target.changelist)),
       ...asArray(parsed.status?.changelist),
     ]) {
       entries.push(
         ...asArray(changelist.entry).map((entry) => ({
           entry,
-          changelist: changelist['@_name'],
+          // This parser instance strnum-converts attributes, so a numeric-
+          // or boolean-looking name ("5", "true") arrives as number/boolean —
+          // coerce back to satisfy SvnStatusXmlEntry.changelist: string.
+          changelist: changelist['@_name'] === undefined ? undefined : String(changelist['@_name']),
         }))
       );
     }
@@ -116,17 +179,26 @@ export function parseSvnStatusEntriesXml(xml: string): SvnStatusXmlEntry[] {
     for (const { entry, changelist } of entries) {
       const wcStatus = entry['wc-status'];
       if (entry['@_path'] && wcStatus?.['@_item']) {
+        const entryChangelist = entry.changelist;
         results.push({
           path: entry['@_path'],
           item: wcStatus['@_item'],
+          ...(wcStatus['@_props'] ? { props: wcStatus['@_props'] } : {}),
+          ...(wcStatus['@_tree-conflicted'] === true ||
+          wcStatus['@_tree-conflicted'] === 'true' ||
+          wcStatus['tree-conflict']
+            ? { treeConflicted: true }
+            : {}),
           revision: wcStatus.commit?.['@_revision'] ?? wcStatus['@_revision'],
           author: wcStatus.commit?.author,
-          changelist: changelist ?? entry.changelist,
+          changelist:
+            changelist ?? (entryChangelist === undefined ? undefined : String(entryChangelist)),
         });
       }
     }
     return results;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }

@@ -1,6 +1,8 @@
 import { spawn } from 'child_process';
 
 const files = [
+  'src/main/services/__tests__/pristine-analyzer.test.ts',
+  'src/main/services/__tests__/secret-scanner.test.ts',
   'src/renderer/__tests__/performance/working-copy-status.perf.test.ts',
   'src/renderer/__tests__/performance/log-history.perf.test.ts',
   'src/renderer/__tests__/performance/repo-browser-lazy-loading.perf.test.tsx',

@@ -54,6 +54,39 @@ describe('SvnCacheService', () => {
     });
   });
 
+  it('updates cache hit recency in memory without rewriting the cache file', async () => {
+    await service.set('status', 'one', '/repo/one', { modified: true }, { ttlMs: 60_000 });
+    const before = await readFile(configuration.filePath, 'utf8');
+    now += 1_000;
+
+    await expect(service.get('status', 'one')).resolves.toMatchObject({ lastAccessedAt: now });
+    expect(await readFile(configuration.filePath, 'utf8')).toBe(before);
+  });
+
+  it('includes UTF-8 bytes and the size field itself in the entry size', async () => {
+    await service.set('status', 'unicode', '/repo', 'résumé 🌿'.repeat(70), { ttlMs: 60_000 });
+    const entry = await service.get('status', 'unicode');
+    expect(entry?.sizeBytes).toBe(Buffer.byteLength(JSON.stringify(entry), 'utf8'));
+  });
+
+  it('rejects older writes after a large batched invalidation evicts a path tombstone', async () => {
+    const paths = Array.from({ length: 501 }, (_, index) => `/repo/selected/${index}`);
+    await service.set('status', 'selected', paths[0], true, { ttlMs: 60_000 });
+    await service.set('status', 'unrelated', '/other', true, { ttlMs: 60_000 });
+    now += 1_000;
+
+    await service.clearPaths(paths);
+
+    await expect(service.get('status', 'selected')).resolves.toBeNull();
+    await expect(service.get('status', 'unrelated')).resolves.toMatchObject({ data: true });
+    await expect(
+      service.set('status', 'selected', paths[0], true, {
+        ttlMs: 60_000,
+        operationStartedAt: now - 1,
+      })
+    ).resolves.toMatchObject({ stale: true });
+  });
+
   it('serializes concurrent writes without losing either entry', async () => {
     await Promise.all([
       service.set('info', 'first', '/repo/first', { revision: 1 }, { ttlMs: 60_000 }),
@@ -325,6 +358,82 @@ describe('SvnCacheService', () => {
       await service.clearPath('/repo');
 
       await expect(service.get('log', 'repo')).resolves.toMatchObject({ key: 'repo' });
+    });
+  });
+
+  /*
+   * URL keys are canonicalized as repository URLs (scheme/host casing,
+   * percent-encoding, trailing slashes) — never lowercased like a win32
+   * filesystem path, because URL paths are case-sensitive even when the host
+   * is not.
+   */
+  describe('normalizeCachePath — URL keys', () => {
+    const originalPlatform = process.platform;
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', {
+        value: 'win32',
+        configurable: true,
+        writable: true,
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', {
+        value: originalPlatform,
+        configurable: true,
+        writable: true,
+      });
+    });
+
+    it('canonicalizes URL keys as repository URLs instead of lowercasing them', async () => {
+      await service.set(
+        'log',
+        'repo',
+        'HTTPS://svn.example.com/Repo/Trunk/',
+        { revisions: [1] },
+        { ttlMs: 60_000 }
+      );
+
+      await expect(service.get('log', 'repo')).resolves.toMatchObject({
+        path: 'https://svn.example.com/Repo/Trunk',
+      });
+    });
+
+    it('matches a URL path clear through canonicalization', async () => {
+      await service.set(
+        'entries',
+        'repo',
+        'https://svn.example.com/Repo/Trunk',
+        ['src'],
+        { ttlMs: 60_000 }
+      );
+
+      await service.clearPath('https://svn.example.com/Repo/');
+
+      await expect(service.get('entries', 'repo')).resolves.toBeNull();
+    });
+
+    it('does not clear a URL entry whose path differs only by case', async () => {
+      await service.set(
+        'log',
+        'url',
+        'https://svn.example.com/Repo/Trunk',
+        { revisions: [1] },
+        { ttlMs: 60_000 }
+      );
+
+      await service.clearPath('https://svn.example.com/repo/trunk');
+
+      await expect(service.get('log', 'url')).resolves.toMatchObject({ key: 'url' });
+    });
+
+    it('keeps filesystem behavior for non-URL keys', async () => {
+      await service.set('status', 'path', 'C:\\Repo\\src', {}, { ttlMs: 60_000 });
+
+      await service.clearPath('c:/repo');
+
+      await expect(service.get('status', 'path')).resolves.toBeNull();
     });
   });
 });

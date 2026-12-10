@@ -25,6 +25,7 @@ import {
   FileDiff,
   FileText,
   Folder,
+  FolderInput,
   FolderPlus,
   GitBranch,
   GitCompare,
@@ -92,8 +93,12 @@ export interface RepoBrowserMenuHandlers {
   onSwitch: (entry: RepoEntry) => void;
   /** Opens the merge dialog with this URL as the merge *source*. */
   onMerge: (entry: RepoEntry) => void;
-  /** Opens the shelf dialog. Only offered when a shelf exists. */
-  onOpenShelf: () => void;
+  /**
+   * Shelve the local changes under this path. Receives the resolved local
+   * path, because shelving is a working-copy operation — there is nothing to
+   * set aside where the path is not on disk.
+   */
+  onOpenShelf: (entry: RepoEntry, localPath: string) => void;
   onShowLog: (entry: RepoEntry) => void;
   onDiff: (entry: RepoEntry) => void;
   onBlame: (entry: RepoEntry) => void;
@@ -102,6 +107,11 @@ export interface RepoBrowserMenuHandlers {
   /** Narrows the filter to this folder and focuses it. */
   onSearchHere: (entry: RepoEntry) => void;
   onCopyTo: (entry: RepoEntry, request: RepoCopyToRequest) => void;
+  /**
+   * Move this path elsewhere in the repository (#68). `svn move` on URLs is an
+   * immediate commit, so the handler opens a confirmation rather than acting.
+   */
+  onMoveTo: (entry: RepoEntry) => void;
   onCreateFolder: (entry: RepoEntry) => void;
   /** Locks are read from a checkout, so the resolved local path comes with it. */
   onManageLocks: (entry: RepoEntry, localPath: string) => void;
@@ -121,8 +131,6 @@ export interface RepoBrowserMenuOptions {
    * missing value is rendered as a missing revision, never as a guess.
    */
   headRevision?: number | null;
-  /** Newest shelf in that checkout, when `svn shelf-list` returned one. */
-  shelfName?: string | null;
   handlers: RepoBrowserMenuHandlers;
 }
 
@@ -146,7 +154,6 @@ export function buildRepoBrowserMenu({
   entry,
   workingCopy,
   headRevision = null,
-  shelfName = null,
   handlers,
 }: RepoBrowserMenuOptions): RepoBrowserMenu {
   const isDir = entry.kind === 'dir';
@@ -226,22 +233,24 @@ export function buildRepoBrowserMenu({
       disabled: !hasWorkingCopy,
       onClick: () => handlers.onMerge(entry),
     },
-    /*
-     * Not in the prototype, but the app has shelves and the dialog is reachable
-     * from nowhere else here. It is a working-copy operation, so it sits in this
-     * group, and only appears when `svn shelf-list` actually returned a shelf.
-     * The dialog offers unshelve, patch export and drop, so no single command.
-     */
-    ...(shelfName
-      ? [
-          {
-            id: 'shelf',
-            label: `Shelf: ${shelfName}…`,
-            icon: Archive,
-            onClick: () => handlers.onOpenShelf(),
-          } satisfies ContextMenuItem,
-        ]
-      : []),
+    {
+      /*
+       * Not in the prototype, but the app has shelves and the browser is the
+       * only surface that can scope one to a *selected path* — the manager
+       * shelves nothing, it manages what exists. This is a working-copy
+       * operation, so it sits in this group and is disabled where the path has
+       * no disk side. The name is asked for in the dialog, hence the bare
+       * command.
+       */
+      id: 'shelf',
+      label: 'Shelve local changes…',
+      icon: Archive,
+      command: 'svn shelve',
+      disabled: localPath === null,
+      onClick: () => {
+        if (localPath) handlers.onOpenShelf(entry, localPath);
+      },
+    },
 
     divider('sep-inspect'),
     divider('section-inspect', 'Inspect'),
@@ -335,6 +344,18 @@ export function buildRepoBrowserMenu({
             handlers.onCopyTo(entry, { destination: 'prompt', fromRevision: 'prompt' }),
         },
       ],
+    },
+    {
+      /*
+       * Companion to "Copy to…" (#68): same destination prompt, but the source
+       * path stops existing where it was — one commit, straight to the
+       * repository. The handler confirms affected paths before running.
+       */
+      id: 'move',
+      label: 'Move to…',
+      icon: FolderInput,
+      command: 'svn move',
+      onClick: () => handlers.onMoveTo(entry),
     },
     {
       id: 'mkdir',

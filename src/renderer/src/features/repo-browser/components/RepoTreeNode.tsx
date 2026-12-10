@@ -24,9 +24,17 @@ import type {
 } from 'react';
 
 import type { RepoEntry } from '../types';
+import type { RepoDragEventLike } from '../lib/repoDragDrop';
+import { TREE_ROW_HEIGHTS, useDensity } from '../../../lib/density';
 
-/** Height of an entry row, in px. Matches `.tnode` in the prototype. */
+/**
+ * Height of an entry row, in px. Matches `.tnode` in the prototype — and
+ * `--row-height-tree`, whose compact value the rows and the tree's
+ * virtualizer both take from `lib/density.ts` so scroll math stays honest.
+ */
 export const TREE_ROW_HEIGHT = 27;
+/** Height of an entry row when the density setting is compact. */
+export const TREE_ROW_HEIGHT_COMPACT = TREE_ROW_HEIGHTS.compact;
 /** Height of a "more"/"listing…" row, in px. Matches `.tmore` / `.tloading`. */
 export const TREE_AUX_ROW_HEIGHT = 24;
 /** Indentation added per depth level, in px. */
@@ -94,6 +102,22 @@ export interface RepoTreeNodeProps {
   onFocus?: () => void;
   /** Positioning supplied by the virtualizer. */
   style?: CSSProperties;
+  /**
+   * Repository drag-and-drop (#68). When present the node is a drag source
+   * and — for directories — a drop target. The tree owns the validity rules
+   * (`lib/remoteOps.canDropRepoPaths`); the node reports DOM events and paints
+   * the state it is handed. Handlers receive the React drag event so modifier
+   * keys survive.
+   */
+  dnd?: {
+    /** This directory is the valid target a drag is hovering over. */
+    dropActive?: boolean;
+    onDragStart?: (entry: RepoEntry, event: RepoDragEventLike) => void;
+    onDragOver?: (entry: RepoEntry, event: RepoDragEventLike) => void;
+    onDragLeave?: (entry: RepoEntry, event: RepoDragEventLike) => void;
+    onDrop?: (entry: RepoEntry, event: RepoDragEventLike) => void;
+    onDragEnd?: (entry: RepoEntry, event: RepoDragEventLike) => void;
+  };
 }
 
 export function RepoTreeNode({
@@ -115,6 +139,7 @@ export function RepoTreeNode({
   onKeyDown,
   onFocus,
   style,
+  dnd,
 }: RepoTreeNodeProps): JSX.Element {
   // Roll-up counts exist only inside a working copy: `svn status` describes your
   // disk, `svn ls` describes the server. No rollup => no badges, ever.
@@ -122,6 +147,11 @@ export function RepoTreeNode({
   const changed = rollup ? rollup.modified + rollup.added : 0;
   const conflicted = rollup ? rollup.conflicted : 0;
   const ghosted = entry.presence === 'none';
+
+  // Same source the tree's virtualizer reads (lib/density.ts), so the painted
+  // height and the scroll offsets cannot drift apart.
+  const density = useDensity();
+  const rowHeight = TREE_ROW_HEIGHTS[density];
 
   const Icon = entry.kind === 'dir' ? (expanded ? FolderOpen : Folder) : File;
 
@@ -147,14 +177,26 @@ export function RepoTreeNode({
       }}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
-      style={{ height: TREE_ROW_HEIGHT, paddingLeft: treeRowIndent(depth), ...style }}
+      {...(dnd
+        ? {
+            draggable: true,
+            onDragStart: (event: RepoDragEventLike) => dnd.onDragStart?.(entry, event),
+            onDragEnd: (event: RepoDragEventLike) => dnd.onDragEnd?.(entry, event),
+            onDragOver: (event: RepoDragEventLike) => dnd.onDragOver?.(entry, event),
+            onDragLeave: (event: RepoDragEventLike) => dnd.onDragLeave?.(entry, event),
+            onDrop: (event: RepoDragEventLike) => dnd.onDrop?.(entry, event),
+          }
+        : {})}
+      style={{ height: rowHeight, paddingLeft: treeRowIndent(depth), ...style }}
       className={cx(
         ROW_BASE,
         'cursor-pointer',
         selected
           ? 'bg-accent/10 font-semibold text-accent'
           : 'text-text-secondary hover:bg-bg-tertiary hover:text-text',
-        ghosted && 'opacity-50'
+        ghosted && 'opacity-50',
+        // Same drop-target visual language as the contents rows.
+        dnd?.dropActive && 'bg-accent/20 ring-2 ring-inset ring-accent'
       )}
     >
       <span

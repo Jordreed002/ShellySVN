@@ -13,8 +13,24 @@ import {
 import { buildPathAutocompleteOptions } from '@renderer/utils/commitAutocomplete';
 import { getCommitWarnings } from '@renderer/utils/commitWarnings';
 import { validateCommitRules } from '@renderer/utils/commitRules';
-import { extractIssueLinks } from '@renderer/utils/issueTracker';
+import {
+  DEFAULT_ISSUE_TRACKER_CONFIG,
+  extractIssueIds,
+  extractIssueLinks,
+  isValidIssuePattern,
+} from '@renderer/utils/issueTracker';
 import { assertSuccessfulSvnRead } from '@renderer/utils/svnReadResult';
+import { RECURSIVE_STATUS_QUERY_TIMEOUT_MS, svnReadCancellation } from '@renderer/lib/queryTimeout';
+import { DEFAULT_DIFF_DISPLAY_OPTIONS, type DiffDisplayOptions } from '@renderer/lib/diffOptions';
+import {
+  aiProviders as aiProvidersKey,
+  aiRepositoryProfile,
+  fsGetDeepStatus,
+  svnDiff,
+  svnStatus,
+} from '@renderer/lib/queryKeys';
+import { providerLabel } from '../settings/AddProviderDialog';
+import { useRecentCommitMessages } from './useRecentCommitMessages';
 import type { CommitSuggestion, TemplateRecommendation } from '@renderer/utils/suggestionEngine';
 import type {
   AiCommitPlanResult,
@@ -51,7 +67,8 @@ export interface CommitFile {
 
 type CommitDialogSubmit = (
   paths: string[],
-  message: string
+  message: string,
+  unversionedPaths?: string[]
 ) => Promise<{ success: boolean; message?: string; revision?: number }>;
 
 interface UseCommitDialogControllerOptions {
@@ -126,6 +143,11 @@ export function useCommitDialogController({
     'all' | 'modified' | 'added' | 'deleted' | 'changelist' | 'external'
   >('all');
   const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>('unified');
+  /* Diff toolbar state the dialog owns now that the viewers render bare. */
+  const [diffDisplayOptions, setDiffDisplayOptions] = useState<DiffDisplayOptions>(
+    DEFAULT_DIFF_DISPLAY_OPTIONS
+  );
+  const [diffSearchQuery, setDiffSearchQuery] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
@@ -173,6 +195,9 @@ export function useCommitDialogController({
   messageRef.current = message;
   const { settings, isLoading: isLoadingSettings, updateSettings } = useSettings();
   const { history, addMessage } = useCommitMessageHistory();
+  const { recentMessages, addRecentMessage } = useRecentCommitMessages(
+    isOpen ? workingCopyPath : ''
+  );
   const { templates, applyTemplate } = useCommitTemplates();
   const issueTrackerLookupPath = workingCopyPath;
   const { config: issueTrackerConfig, updateConfig: updateIssueTrackerConfig } =
@@ -217,25 +242,32 @@ export function useCommitDialogController({
   const {
     data: statusData,
     isLoading: isLoadingSvnStatus,
+    isFetching: isFetchingSvnStatus,
+    isFetchedAfterMount: hasReadSvnStatus,
     refetch,
   } = useQuery({
-    queryKey: ['svn:status', workingCopyPath],
+    queryKey: svnStatus(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     queryFn: async ({ signal }) =>
-      assertSuccessfulSvnRead(await window.api.svn.status(workingCopyPath, { signal })),
+      assertSuccessfulSvnRead(await window.api.svn.status(workingCopyPath, svnReadCancellation(signal))),
     enabled: isOpen && !!workingCopyPath,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
 
-  const {
-    data: deepStatusData,
-    isLoading: isLoadingDeepStatus,
-    refetch: refetchDeepStatus,
-  } = useQuery({
-    queryKey: ['fs:getDeepStatus', workingCopyPath],
+  const needsDeepStatus =
+    isOpen &&
+    !!workingCopyPath &&
+    hasReadSvnStatus &&
+    !isFetchingSvnStatus &&
+    !statusData?.entries?.length;
+  const { data: deepStatusData, isLoading: isLoadingDeepStatus } = useQuery({
+    queryKey: fsGetDeepStatus(workingCopyPath),
+    meta: { timeoutMs: RECURSIVE_STATUS_QUERY_TIMEOUT_MS },
     queryFn: () => window.api.fs.getDeepStatus(workingCopyPath),
-    enabled: isOpen && !!workingCopyPath,
+    retry: false,
+    enabled: needsDeepStatus,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
@@ -246,6 +278,15 @@ export function useCommitDialogController({
     [deepStatusData, statusData?.entries]
   );
   const isLoadingStatus = isLoadingSvnStatus || (statusEntries.length === 0 && isLoadingDeepStatus);
+
+  const refreshStatus = async () => {
+    try {
+      await window.api.fs.invalidateStatusSnapshot(workingCopyPath);
+      await refetch();
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : 'Failed to refresh status.');
+    }
+  };
 
   useEffect(() => {
     if (statusEntries.length > 0) {
@@ -388,8 +429,8 @@ export function useCommitDialogController({
   }, [deferredMessage, history, keywordSuggestions, selectedFileSummaries]);
 
   const { data: diffData } = useQuery({
-    queryKey: ['svn:diff', selectedDiffFile],
-    queryFn: ({ signal }) => window.api.svn.diff(selectedDiffFile!, undefined, { signal }),
+    queryKey: svnDiff(selectedDiffFile!),
+    queryFn: ({ signal }) => window.api.svn.diff(selectedDiffFile!, undefined, svnReadCancellation(signal)),
     enabled: !!selectedDiffFile,
   });
 
@@ -427,10 +468,6 @@ export function useCommitDialogController({
     () => (message.trim() ? validateCommitRules(message, rules) : []),
     [message, rules]
   );
-  const issueLinks = useMemo(
-    () => extractIssueLinks(message, issueTrackerConfig),
-    [message, issueTrackerConfig]
-  );
 
   useEffect(() => {
     if (isOpen) {
@@ -445,6 +482,8 @@ export function useCommitDialogController({
       setShowRules(false);
       setFileFilter('all');
       setDiffViewMode('unified');
+      setDiffDisplayOptions(DEFAULT_DIFF_DISPLAY_OPTIONS);
+      setDiffSearchQuery('');
       setShowSuggestions(false);
       setShowAiConsent(false);
       setAiError(null);
@@ -483,7 +522,7 @@ export function useCommitDialogController({
   }, [cancelAiAssistant, cancelMessageGeneration, selectionFingerprint]);
 
   const { data: aiProviders = [], isLoading: isLoadingAiProviders } = useQuery({
-    queryKey: ['ai:providers'],
+    queryKey: aiProvidersKey(),
     queryFn: () => window.api.ai.providers(),
     enabled: isOpen && settings.aiCommit.enabled,
     staleTime: 30_000,
@@ -491,7 +530,7 @@ export function useCommitDialogController({
   });
 
   const { data: repositoryAiProfile } = useQuery({
-    queryKey: ['ai:repository-profile', workingCopyPath],
+    queryKey: aiRepositoryProfile(workingCopyPath),
     queryFn: () => window.api.ai.repositoryProfile.get(workingCopyPath),
     enabled: isOpen && !!workingCopyPath,
     staleTime: 30_000,
@@ -499,6 +538,35 @@ export function useCommitDialogController({
   });
   const enabledDraftTransformations =
     repositoryAiProfile?.enabledDraftTransformations ?? ALL_DRAFT_TRANSFORMATIONS;
+
+  /*
+   * Issue-key autolink (#73d): when the repository profile carries an issue ID
+   * pattern and the tracker config still sits on the global default, the
+   * profile wins for extraction. A pattern the user typed themselves is never
+   * overridden — the comparison is exact, so this only upgrades the untouched
+   * default.
+   */
+  const profileIssuePattern =
+    typeof repositoryAiProfile?.issueIdPattern === 'string'
+      ? repositoryAiProfile.issueIdPattern.trim()
+      : '';
+  const issuePatternFromProfile =
+    profileIssuePattern &&
+    isValidIssuePattern(profileIssuePattern) &&
+    issueTrackerConfig.issueIdPattern === DEFAULT_ISSUE_TRACKER_CONFIG.issueIdPattern
+      ? profileIssuePattern
+      : null;
+  const effectiveIssueTrackerConfig = useMemo(
+    () =>
+      issuePatternFromProfile
+        ? { ...issueTrackerConfig, issueIdPattern: issuePatternFromProfile }
+        : issueTrackerConfig,
+    [issuePatternFromProfile, issueTrackerConfig]
+  );
+  const issueLinks = useMemo(
+    () => extractIssueLinks(message, effectiveIssueTrackerConfig),
+    [message, effectiveIssueTrackerConfig]
+  );
 
   const selectedAiProvider = useMemo((): AiCommitProviderStatus | undefined => {
     if (settings.aiCommit.provider === 'auto') {
@@ -576,11 +644,14 @@ export function useCommitDialogController({
         );
       }
       if (result.redacted) notes.push('possible secrets were redacted');
-      const providerLabel = result.model ? `${result.provider} (${result.model})` : result.provider;
+      // Custom providers report their `custom:<slug>` id — prefer the display
+      // name from the resolved provider status for the user-facing notice.
+      const providerName = providerLabel(result.provider, selectedAiProvider?.displayName);
+      const providerSummary = result.model ? `${providerName} (${result.model})` : providerName;
       setAiGenerationNotice(
         notes.length > 0
-          ? `Generated with ${providerLabel}. Note: ${notes.join('; ')}.`
-          : `Generated with ${providerLabel}. Review and edit before committing.`
+          ? `Generated with ${providerSummary}. Note: ${notes.join('; ')}.`
+          : `Generated with ${providerSummary}. Review and edit before committing.`
       );
     } catch (generationError) {
       if (generationEpochRef.current !== epoch || controller.signal.aborted) return;
@@ -595,6 +666,7 @@ export function useCommitDialogController({
   }, [
     aiProviderAvailable,
     cancelMessageGeneration,
+    selectedAiProvider?.displayName,
     selectedAiProvider?.reason,
     selectedFiles,
     selectionFingerprint,
@@ -843,7 +915,11 @@ export function useCommitDialogController({
   const prepareAiConsent = useCallback(
     async (
       action: 'draft' | 'review' | 'plan' | 'explain' | 'transform',
-      transformation?: AiDraftTransformation
+      transformation?: AiDraftTransformation,
+      /* The mode picked in this click; `aiExplanationMode` still holds the
+         previous one until the state update lands, and the preview has to
+         show the prompt that will actually be sent. */
+      explainMode: AiDiffExplanationMode = aiExplanationMode
     ) => {
       if (selectedFiles.length === 0 || !aiProviderAvailable) {
         setAiError(selectedAiProvider?.reason || 'Select files and configure an AI provider.');
@@ -898,7 +974,7 @@ export function useCommitDialogController({
                 operationId,
                 workingCopyPath,
                 path: selectedDiffFile,
-                mode: aiExplanationMode,
+                mode: explainMode,
               },
             })
           );
@@ -970,6 +1046,7 @@ export function useCommitDialogController({
 
   useEffect(() => {
     setAiDiffExplanation(null);
+    setDiffSearchQuery('');
   }, [selectedDiffFile]);
 
   const handleToggleFile = (path: string) => {
@@ -992,7 +1069,6 @@ export function useCommitDialogController({
     try {
       await window.api.svn.revert([path]);
       void refetch();
-      void refetchDeepStatus();
     } catch (revertError) {
       console.error('Revert failed:', revertError);
     }
@@ -1003,6 +1079,7 @@ export function useCommitDialogController({
       setTemplateContext({
         path: workingCopyPath,
         files: selectedFiles.map((file) => file.path),
+        issueHint: extractIssueIds(message, effectiveIssueTrackerConfig.issueIdPattern)[0] ?? '',
       });
       setMessage(await applyTemplate(templateId));
       setShowTemplates(false);
@@ -1068,10 +1145,18 @@ export function useCommitDialogController({
 
     try {
       const pathsToCommit = selectedFiles.map((file) => file.path);
-      const result = await onSubmit(pathsToCommit, message.trim());
+      const unversionedPaths = selectedFiles
+        .filter((file) => file.status === '?')
+        .map((file) => file.path);
+      const result = await (unversionedPaths.length === 0
+        ? onSubmit(pathsToCommit, message.trim())
+        : onSubmit(pathsToCommit, message.trim(), unversionedPaths));
 
       if (result.success) {
         addMessage(message.trim(), workingCopyPath);
+        // Awaited so the recall write settles before the success panel shows;
+        // storage failures are swallowed by the hook itself.
+        await addRecentMessage(message.trim());
         setSuccess({ revision: result.revision || 0 });
       } else {
         setError(result.message || 'Commit failed');
@@ -1101,7 +1186,11 @@ export function useCommitDialogController({
     isRunningAiAssistant,
     isLoadingAiProviders,
     aiProviderAvailable,
-    aiProviderName: selectedAiProvider?.provider ?? settings.aiCommit.provider,
+    aiProviderName: selectedAiProvider
+      ? providerLabel(selectedAiProvider.provider, selectedAiProvider.displayName)
+      : settings.aiCommit.provider === 'auto'
+        ? 'Auto'
+        : providerLabel(settings.aiCommit.provider),
     aiModelName:
       selectedAiProvider?.provider === 'codex' || settings.aiCommit.provider === 'codex'
         ? settings.aiCommit.codexModel
@@ -1135,6 +1224,11 @@ export function useCommitDialogController({
     setFileFilter,
     diffViewMode,
     setDiffViewMode,
+    diffDisplayOptions,
+    setDiffDisplayOptions,
+    diffSearchQuery,
+    setDiffSearchQuery,
+    dismissAiDiffExplanation: () => setAiDiffExplanation(null),
     showSuggestions,
     setShowSuggestions,
     showRules,
@@ -1143,14 +1237,19 @@ export function useCommitDialogController({
     commitWarnings,
     textareaRef,
     history,
+    recentMessages,
     templates,
     issueTrackerConfig,
     updateIssueTrackerConfig,
+    effectiveIssueTrackerConfig,
+    issuePatternFromProfile,
+    profileSubjectMaxLength: repositoryAiProfile?.subjectMaxLength,
     rules,
     updateRules,
     isLoadingStatus,
     files,
     refetch,
+    refreshStatus,
     aiSuggestions,
     templateRecommendations,
     autocompleteOptions,
@@ -1187,10 +1286,11 @@ export function useCommitDialogController({
       } else void runSelectedAiAnalysis('plan');
     },
     handleExplainDiff: (mode?: AiDiffExplanationMode) => {
+      const nextMode = mode ?? aiExplanationMode;
       if (mode) setAiExplanationMode(mode);
       if (settings.aiCommit.confirmBeforeSending) {
-        void prepareAiConsent('explain');
-      } else void handleExplainDiff(mode);
+        void prepareAiConsent('explain', undefined, nextMode);
+      } else void handleExplainDiff(nextMode);
     },
     handleApplyCommitGroup,
     handleCreateGroupChangelist,

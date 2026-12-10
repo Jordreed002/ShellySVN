@@ -20,6 +20,43 @@ export function createUpdaterApi(
   };
 }
 
+export function createLifecycleApi(
+  ipcRenderer: IpcRenderer,
+  invokeIpc: InvokeIpc
+): ElectronAPI['lifecycle'] {
+  return {
+    getStaleWorkingCopyLocks: () => invokeIpc('lifecycle:getStaleWorkingCopyLocks'),
+    removeStaleWorkingCopyLock: (workingCopyPath) =>
+      invokeIpc('lifecycle:removeStaleWorkingCopyLock', workingCopyPath),
+    getInterruptedWorkingCopyMutations: () =>
+      invokeIpc('lifecycle:getInterruptedWorkingCopyMutations'),
+    clearInterruptedWorkingCopyMutations: () =>
+      invokeIpc('lifecycle:clearInterruptedWorkingCopyMutations'),
+    getInterruptedMutationRecoveryPlans: () =>
+      invokeIpc('lifecycle:getInterruptedMutationRecoveryPlans'),
+    executeInterruptedMutationRecoveryPlan: (workingCopyPath) =>
+      invokeIpc('lifecycle:executeInterruptedMutationRecoveryPlan', workingCopyPath),
+    onStaleWorkingCopyLock: (callback) => {
+      const handler = (_: unknown, info: unknown) =>
+        callback(info as Parameters<typeof callback>[0]);
+      ipcRenderer.on('lifecycle:staleWorkingCopyLock', handler);
+      return () => ipcRenderer.removeListener('lifecycle:staleWorkingCopyLock', handler);
+    },
+    onInterruptedWorkingCopyMutations: (callback) => {
+      const handler = (_: unknown, records: unknown) =>
+        callback(records as Parameters<typeof callback>[0]);
+      ipcRenderer.on('lifecycle:interruptedWorkingCopyMutations', handler);
+      return () => ipcRenderer.removeListener('lifecycle:interruptedWorkingCopyMutations', handler);
+    },
+    onInterruptedMutationRecoveryPlan: (callback) => {
+      const handler = (_: unknown, plan: unknown) =>
+        callback(plan as Parameters<typeof callback>[0]);
+      ipcRenderer.on('lifecycle:interruptedMutationRecoveryPlan', handler);
+      return () => ipcRenderer.removeListener('lifecycle:interruptedMutationRecoveryPlan', handler);
+    },
+  };
+}
+
 export function createExternalApi(invokeIpc: InvokeIpc): ElectronAPI['external'] {
   return {
     openDiffTool: (tool, left, right) => invokeIpc('external:openDiffTool', tool, left, right),
@@ -62,6 +99,7 @@ export function createFsApi(ipcRenderer: IpcRenderer, invokeIpc: InvokeIpc): Ele
     getParent: (path) => invokeIpc('fs:getParent', path),
     getStatus: (path) => invokeIpc('fs:getStatus', path),
     getDeepStatus: (path) => invokeIpc('fs:getDeepStatus', path),
+    invalidateStatusSnapshot: (path) => invokeIpc('fs:invalidateStatusSnapshot', path),
     onDeepStatusProgress: (callback) => {
       const handler = (_: unknown, progress: unknown) =>
         callback(progress as Parameters<typeof callback>[0]);

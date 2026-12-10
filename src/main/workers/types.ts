@@ -4,8 +4,12 @@ import type {
   SvnDiffResult,
   SvnExecutionContext,
   SvnLogResult,
+  SvnListResult,
   SvnStatusChar,
   SvnStatusResult,
+  SvnStatusSummary,
+  WorkingCopyHealthReport,
+  FsStatusResult,
 } from '@shared/types';
 
 export interface FsSvnStatusEntry {
@@ -22,15 +26,23 @@ export interface FsSvnStatusResult {
   allEntries: FsSvnStatusEntry[];
 }
 
+export interface DeepStatusWorkerResult extends FsStatusResult {
+  workingCopy: SvnStatusResult;
+  summary: SvnStatusSummary;
+  estimatedBytes: number;
+}
+
 export type WorkerJobName =
   | 'fs:folderSizes'
   | 'svn:deepStatus'
   | 'svn:fsStatus'
   | 'svn:workingCopyStatus'
+  | 'svn:workingCopyHealth'
   | 'svn:diff'
   | 'svn:diffStreaming'
   | 'svn:diffUrls'
   | 'svn:log'
+  | 'svn:parseList'
   | 'svn:blame'
   | 'svn:cat';
 
@@ -110,10 +122,12 @@ export interface CatPayload {
 }
 
 export type WorkerJobPayloadMap = {
+  'svn:parseList': { xml: string; rootUrl: string };
   'fs:folderSizes': FolderSizesPayload;
   'svn:deepStatus': DeepStatusPayload;
   'svn:fsStatus': StatusPayload;
   'svn:workingCopyStatus': StatusPayload;
+  'svn:workingCopyHealth': Pick<StatusPayload, 'dirPath' | 'svnCommand' | 'context'>;
   'svn:diff': DiffPayload;
   'svn:diffStreaming': DiffPayload;
   'svn:diffUrls': DiffUrlsPayload;
@@ -123,10 +137,12 @@ export type WorkerJobPayloadMap = {
 };
 
 export type WorkerJobResultMap = {
+  'svn:parseList': SvnListResult;
   'fs:folderSizes': Record<string, number>;
-  'svn:deepStatus': FsSvnStatusResult;
+  'svn:deepStatus': DeepStatusWorkerResult;
   'svn:fsStatus': FsSvnStatusResult;
   'svn:workingCopyStatus': SvnStatusResult;
+  'svn:workingCopyHealth': WorkingCopyHealthReport;
   'svn:diff': SvnDiffResult;
   'svn:diffStreaming': SvnDiffResult;
   'svn:diffUrls': SvnDiffResult;
@@ -161,6 +177,12 @@ export type WorkerParentMessage =
     };
 
 export type WorkerChildMessage =
+  | {
+      type: 'svn-process';
+      id?: never;
+      pid: number;
+      running: boolean;
+    }
   | {
       type: 'result';
       id: string;

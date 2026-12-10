@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { authSession } from '@renderer/lib/queryKeys';
 
 export function useFileExplorerAuthPrompt() {
   const queryClient = useQueryClient();
@@ -33,7 +34,9 @@ export function useFileExplorerAuthPrompt() {
   }, []);
 
   const submit = useCallback(async () => {
-    if (!username || !realm) return;
+    // A password is mandatory: persisting an empty one would overwrite a good
+    // saved credential with something that can never authenticate.
+    if (!username || !password || !realm) return;
 
     try {
       await window.api.auth.beginSession({
@@ -42,7 +45,7 @@ export function useFileExplorerAuthPrompt() {
         password,
         persistence: 'stored',
       });
-      queryClient.invalidateQueries({ queryKey: ['auth', realm] });
+      queryClient.invalidateQueries({ queryKey: authSession(realm) });
       setIsOpen(false);
       setUsername('');
       setPassword('');
