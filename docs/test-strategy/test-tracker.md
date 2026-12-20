@@ -7,11 +7,11 @@
 
 | Layer | Test files | Test cases |
 |---|---|---|
-| Unit | — | 4137 |
+| Unit | — | 4138 |
 | Integration / real | — | 14 |
 | Performance | — | 24 |
 | E2E | 18 | 109 |
-| **Total** | **437** | **4284** |
+| **Total** | **437** | **4285** |
 
 Counts come from source declarations. Use Vitest and Playwright discovery for runnable case counts.
 
@@ -35,7 +35,7 @@ Counts come from source declarations. Use Vitest and Playwright discovery for ru
 | J7 — History & investigation | 164 |
 | J8 — Branching & tagging | 63 |
 | J9 — File locking | 24 |
-| — — Uncategorized | 2161 |
+| — — Uncategorized | 2162 |
 
 ## Planned gaps (highest-value missing journeys)
 
@@ -58,7 +58,7 @@ Counts come from source declarations. Use Vitest and Playwright discovery for ru
 
 | Layer / Area | Tests |
 |---|---|
-| unit / Uncategorized | 2101 |
+| unit / Uncategorized | 2102 |
 | unit / Settings | 314 |
 | unit / Repo Browser | 245 |
 | unit / Shared/Core | 202 |

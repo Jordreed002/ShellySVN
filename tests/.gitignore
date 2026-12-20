@@ -1,6 +1,6 @@
 # Playwright test artifacts
-tests/results/
-tests/report/
+/results/
+/report/
 test-results/
 playwright-report/
 playwright/.cache/

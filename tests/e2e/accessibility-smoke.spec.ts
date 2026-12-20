@@ -100,8 +100,7 @@ async function expectNoAxeViolations(
 }
 
 /*
- * Known, REPORTED violations (renderer app code — see docs/beta-track-b-progress.md
- * item 7). Excluded so the audits gate NEW violations rather than restating
+ * Known renderer accessibility violations. Excluded so the audits gate NEW violations rather than restating
  * known debt on every run; remove each entry when its app-side fix lands.
  */
 

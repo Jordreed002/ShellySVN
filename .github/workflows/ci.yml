@@ -319,7 +319,6 @@ jobs:
           name: e2e-test-results-${{ matrix.suite }}
           path: |
             tests/results/
-            tests/tests/results/
           if-no-files-found: ignore
           retention-days: 7
 

@@ -26,6 +26,8 @@
  * depends on the script or the catalog; they are developer conveniences.
  */
 
+import ts from 'typescript';
+
 /** A source file supplied to the extractor. */
 export interface ExtractSource {
   file: string;
@@ -63,9 +65,6 @@ export interface ExtractionResult {
 const DEFAULT_PROPS = ['title', 'aria-label', 'description'];
 const DEFAULT_SKIP: RegExp[] = [/^https?:\/\//i];
 
-/** JSX text between tags, not spanning tag boundaries or expressions. */
-const JSX_TEXT_PATTERN = />\s*([^<>{}]+?)\s*</g;
-
 /** A letter of any script — filters out pure punctuation/number nodes. */
 const HAS_LETTER = /\p{L}/u;
 
@@ -81,17 +80,6 @@ function keyFor(text: string): string {
     .replace(/['’`]/g, '')
     .replace(/[^a-z0-9]+/g, '.')
     .replace(/^\.+|\.+$/g, '');
-}
-
-/** 1-based line number of `index` within `content`. */
-function lineOf(content: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index; i++) if (content.charCodeAt(i) === 10) line++;
-  return line;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -117,19 +105,22 @@ export function extractMessages(sources: ExtractSource[], options: ExtractOption
   };
 
   for (const source of sources.toSorted((a, b) => a.file.localeCompare(b.file))) {
-    // JSX text nodes.
-    for (const match of source.content.matchAll(JSX_TEXT_PATTERN)) {
-      const index = match.index ?? 0;
-      consider(match[1], source.file, lineOf(source.content, index + 1));
-    }
-    // String-literal props, one pattern per configured prop name.
-    for (const prop of props) {
-      const pattern = new RegExp(`\\b${escapeRegExp(prop)}\\s*=\\s*(["'])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`, 'g');
-      for (const match of source.content.matchAll(pattern)) {
-        const index = match.index ?? 0;
-        consider(match[2], source.file, lineOf(source.content, index));
+    const tree = ts.createSourceFile(source.file, source.content, ts.ScriptTarget.Latest);
+    function visit(node: ts.Node): void {
+      if (ts.isJsxText(node)) {
+        consider(node.text, source.file, tree.getLineAndCharacterOfPosition(node.pos).line + 1);
+      } else if (
+        ts.isJsxAttribute(node) &&
+        props.includes(node.name.getText(tree)) &&
+        node.initializer &&
+        ts.isStringLiteral(node.initializer)
+      ) {
+        const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+        consider(node.initializer.text, source.file, line);
       }
+      ts.forEachChild(node, visit);
     }
+    visit(tree);
   }
 
   // Distinct keys: slug first-seen wins; later different texts get -N suffixes.

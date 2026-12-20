@@ -11,10 +11,10 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
  * masked volatile regions, 2% diff budget).
  */
 
-export const WINDOW_BOUNDS = { width: 1280, height: 800 };
+const WINDOW_BOUNDS = { width: 1280, height: 800 };
 
 /** Anything that embeds machine-specific paths (address bar text, settings…). */
-export function userPathTexts(page: Page): Locator {
+function userPathTexts(page: Page): Locator {
   return page.getByText(/\/(?:Users|home|runner)\//);
 }
 
@@ -24,12 +24,12 @@ export function userPathTexts(page: Page): Locator {
  * allowed on generic elements (aria-allowed-role), so the component uses a
  * div with an explicit aria-label (see StatusBar.tsx).
  */
-export function statusBar(page: Page): Locator {
+function statusBar(page: Page): Locator {
   return page.locator('div[role="status"][aria-label="Application status"]');
 }
 
 /** Default volatile regions for every capture. */
-export async function volatileMasks(page: Page): Promise<Locator[]> {
+async function volatileMasks(page: Page): Promise<Locator[]> {
   const masks: Locator[] = [];
   for (const candidate of [statusBar(page), userPathTexts(page)]) {
     if ((await candidate.count()) > 0) masks.push(candidate);
@@ -87,7 +87,7 @@ export async function stabilize(electronApp: ElectronApplication, page: Page): P
  * sits ~26px lower. Captures must never land mid-load, so wait until every
  * shimmer is gone and the footer has attached, then let the layout settle.
  */
-export async function waitForSettled(page: Page): Promise<void> {
+async function waitForSettled(page: Page): Promise<void> {
   await expect(page.locator('.skeleton-shimmer')).toHaveCount(0, { timeout: 10000 });
   await expect(statusBar(page)).toBeAttached({ timeout: 10000 });
   // If the tutorial made it through anyway, fail loudly rather than capture it.

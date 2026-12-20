@@ -170,3 +170,17 @@ Scope decisions are recorded in `parity-decisions.md`: Windows x64, macOS x64, a
 - [x] Add Linux packaged-app smoke tests where Linux release artifacts are produced.
 - [x] Add shell/Finder integration smoke tests where platform automation permits.
 - [x] Continue reducing skipped test baseline after each restored test cluster.
+
+## Deferred audit work (May 2026)
+
+- [ ] Investigate avoiding SVN command-line password exposure through SVN auth cache/config or safer credential handoff.
+- [ ] Add per-window or per-`webContents` approved-path scoping if multi-window support becomes production-relevant.
+- [ ] Add restrictive file-mode handling for persisted secret files on Linux packaging targets.
+- [ ] Add render-count or interaction-budget tests for large FileExplorer workflows.
+- [ ] Tighten production CSP further if styling pipeline permits removing inline styles.
+
+## Unconnected renderer features
+
+- [ ] Reconcile the documented three-way merge workflow with FileExplorer, which opens ResolveDialog. Confirm how to expose the tested ConflictResolutionWizard, tree conflict and AI resolution flows before retiring any implementation.
+- [ ] Compare the tested CheckoutDialog, prompts and sparse checkout error boundary with the live checkout flow before consolidating them.
+- [ ] Review test-only RepositoryPillButton, useOfflineCache, projectStatistics and logic-engine error helpers before removing their test coverage.

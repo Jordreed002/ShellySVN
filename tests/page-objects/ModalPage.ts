@@ -3,7 +3,7 @@ import { Page, Locator } from '@playwright/test';
 /**
  * Base page object for modal dialogs
  */
-export class ModalPage {
+class ModalPage {
   readonly page: Page;
   readonly overlay: Locator;
   readonly modal: Locator;

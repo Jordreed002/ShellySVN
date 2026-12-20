@@ -109,6 +109,14 @@ describe('extractMessages', () => {
     ]);
   });
 
+  it('ignores comparisons, generic types and HTML inside strings and comments', () => {
+    const sample = extractMessages([
+      { file: 'a.ts', content: 'const ok = x > minimum && x < maximum; type T = Set<string>;' },
+      { file: 'b.tsx', content: 'const html = \'<p title="Hidden">Ignore</p>\'; /* <i>No</i> */ const view = <b>Visible</b>;' },
+    ]);
+    expect(sample.messages.map((message) => message.text)).toEqual(['Visible']);
+  });
+
   it('honors custom prop lists', () => {
     const custom = extractMessages(
       [{ file: 's.tsx', content: '<input placeholder="Search everything" title="Ignored" />' }],

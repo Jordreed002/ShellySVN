@@ -33,7 +33,7 @@ export default defineConfig({
   },
 
   // Reporter configuration
-  reporter: [['list'], ['html', { open: 'never', outputDir: 'tests/report' }]],
+  reporter: [['list'], ['html', { open: 'never', outputFolder: join(__dirname, 'report') }]],
 
   // Global test settings
   use: {
@@ -61,7 +61,7 @@ export default defineConfig({
   ],
 
   // Output directory for test artifacts
-  outputDir: 'tests/results',
+  outputDir: 'results',
 
   // No web server needed for Electron apps
   // The app is launched directly via the fixture

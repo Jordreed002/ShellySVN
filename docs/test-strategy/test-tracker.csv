@@ -1811,6 +1811,7 @@ Journey,Layer,Area,File,Suite,Test,Status
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,"skips non-UI literals: className values, letterless text, URLs",existing
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,merges the same text across files and sorts deterministically,existing
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,"suffixes different texts that slug to the same key, in first-seen order",existing
+—,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,"ignores comparisons, generic types and HTML inside strings and comments",existing
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,honors custom prop lists,existing
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/extract.test.ts,extractMessages,emits a POT-like JSON document shape,existing
 —,unit,Uncategorized,src/renderer/src/i18n/__tests__/i18n.test.tsx,translate,resolves dotted keys from the en source catalog,existing
@@ -2207,11 +2208,11 @@ J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Setting
 J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,credential delete functionality exists,existing
 J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,clear all credentials option exists,existing
 J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,encryption status is displayed,existing
-J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,auth prompt appears for protected repositories,existing
+J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,checkout accepts a protected repository URL,existing
 J11,e2e,Authentication,tests/e2e/authentication.spec.ts,Authentication - Settings Dialog,auth credentials are remembered option,existing
 J11,e2e,Settings,tests/e2e/macos-integrations.spec.ts,macOS integration,main process runs on darwin,existing
 J11,e2e,Settings,tests/e2e/macos-integrations.spec.ts,macOS integration,platform IPC reaches the renderer as darwin,existing
-J11,e2e,Settings,tests/e2e/macos-integrations.spec.ts,macOS integration,creates a visible browser window with non-zero bounds,existing
+J11,e2e,Settings,tests/e2e/macos-integrations.spec.ts,macOS integration,creates a browser window with non-zero bounds,existing
 J11,e2e,Settings,tests/e2e/settings.spec.ts,Settings - Dialog Navigation,settings dialog opens and closes,existing
 J11,e2e,Settings,tests/e2e/settings.spec.ts,Settings - Dialog Navigation,settings dialog has multiple tabs,existing
 J11,e2e,Settings,tests/e2e/settings.spec.ts,Settings - Dialog Navigation,can navigate between settings tabs,existing
