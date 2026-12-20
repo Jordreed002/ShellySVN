@@ -114,11 +114,19 @@ test.describe('Visual regression — core screens', () => {
   test('files screen without a working copy', async ({ electronApp, page }) => {
     // The Files screen starts in the user's home folder. Never snapshot its contents.
     await mockDirectoryListing(electronApp, []);
+    await electronApp.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('fs:getDirectoryMetadata');
+      ipcMain.handle('fs:getDirectoryMetadata', () => ({ isVersioned: false, parentPath: null }));
+      ipcMain.removeHandler('fs:getStatus');
+      ipcMain.handle('fs:getStatus', () => ({ directStatus: {}, allEntries: [] }));
+    });
     const folder = process.platform === 'win32' ? 'C:\\Projects' : '/Projects';
     await page.evaluate((path) => {
       window.location.hash = `#/files?path=${encodeURIComponent(path)}`;
     }, folder);
     await expect(page.getByText('Projects', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Empty directory.').last()).toBeVisible();
+    await expect(page.getByText('Could not load SVN details for this folder.')).toBeHidden();
     await capture(page, 'files-empty');
   });
 

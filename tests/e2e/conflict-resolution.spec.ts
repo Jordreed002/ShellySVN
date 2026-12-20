@@ -96,7 +96,7 @@ test.describe('Conflict resolution E2E', () => {
       const sourceDirectory = page.locator('main').getByText('src', { exact: true }).first();
       await expect(sourceDirectory).toBeVisible({ timeout: 10000 });
       await sourceDirectory.click();
-      await page.waitForURL(/path=.*%2Fsrc/, { timeout: 10000 });
+      await page.waitForURL(/path=.*(?:%2F|%5C)src/i, { timeout: 10000 });
       const conflictedFile = page.locator('main').getByText('app.txt', { exact: true }).first();
       await expect(conflictedFile).toBeVisible({ timeout: 10000 });
       await expect(page.locator('main span[title^="Conflicted"]')).toBeVisible({
