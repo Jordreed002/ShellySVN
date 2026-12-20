@@ -1,3 +1,4 @@
+import { AddRepoModal } from '../page-objects/ModalPage';
 import { test, expect } from '../helpers/electron-fixture';
 import {
   createWorkingCopy,
@@ -52,58 +53,19 @@ test.describe('SVN Operations - Checkout', () => {
   });
 
   test('checkout dialog has required form fields', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
-    });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    // Check for URL input field
-    const urlInput = page
-      .locator('.modal input[placeholder*="URL"], .modal input[placeholder*="svn"]')
-      .first();
-    expect(await urlInput.count()).toBeGreaterThanOrEqual(0);
-
-    // Check for local path/directory input
-    const pathInput = page
-      .locator('.modal input[placeholder*="directory"], .modal input[placeholder*="path"]')
-      .first();
-    expect(await pathInput.count()).toBeGreaterThanOrEqual(0);
-
-    // Check for action buttons
-    const cancelButton = page.locator('.modal button:has-text("Cancel")');
-    expect(await cancelButton.count()).toBeGreaterThan(0);
-
-    await page.getByTestId('modal-close-button').click();
+    const dialog = await AddRepoModal.openCheckout(page);
+    await expect(dialog.urlInput).toBeEditable();
+    await expect(dialog.modal.getByLabel('Checkout directory')).toBeEditable();
+    await expect(dialog.getCancelButton()).toBeVisible();
   });
 
   test('checkout dialog validates empty URL', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
-    });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    // Try to checkout without entering URL
-    const checkoutButton = page
-      .locator('.modal button:has-text("Checkout"):not(:has-text("Cancel"))')
-      .last();
-    if ((await checkoutButton.count()) > 0 && (await checkoutButton.isEnabled())) {
-      // Button should be disabled or show validation error
-      // We just verify the dialog stays open
-      await checkoutButton.click();
-      await page.waitForTimeout(300);
-
-      // Modal should still be visible (validation failed)
-      const modalVisible = await page.locator('.modal-overlay').isVisible();
-      expect(modalVisible).toBe(true);
-    }
-
-    await page.getByTestId('modal-close-button').click();
+    const dialog = await AddRepoModal.openCheckout(page);
+    await dialog.modal.getByLabel('Checkout directory').fill('Atlas');
+    const checkout = dialog.modal.getByRole('button', { name: 'Checkout', exact: true });
+    await expect(checkout).toBeDisabled();
+    await dialog.enterUrl('https://example.test/svn/trunk');
+    await expect(checkout).toBeEnabled();
   });
 });
 

@@ -109,13 +109,18 @@ export class AddRepoModal extends ModalPage {
 
   constructor(page: Page) {
     super(page);
-    this.openTab = this.modal.locator('button:has-text("Open")').first();
-    this.checkoutTab = this.modal.locator('button:has-text("Checkout")').first();
+    this.openTab = this.modal.getByRole('button', { name: 'Open a working copy', exact: true });
+    this.checkoutTab = this.modal.getByRole('button', { name: 'Check out from URL', exact: true });
     this.pathInput = this.modal.locator('input[type="text"]').first();
-    this.urlInput = this.modal
-      .locator('input[placeholder*="URL"], input[placeholder*="svn"]')
-      .first();
+    this.urlInput = this.modal.getByLabel('URL of repository', { exact: false });
     this.browseButton = this.modal.locator('button:has-text("Browse")').first();
+  }
+
+  static async openCheckout(page: Page): Promise<AddRepoModal> {
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
+    const dialog = new AddRepoModal(page);
+    await dialog.switchToCheckout();
+    return dialog;
   }
 
   /**

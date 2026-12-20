@@ -1,3 +1,4 @@
+import { AddRepoModal } from '../page-objects/ModalPage';
 import { test, expect } from '../helpers/electron-fixture';
 import { AppPage } from '../page-objects/AppPage';
 
@@ -31,122 +32,39 @@ test.describe('Sparse Checkout - Basic UI', () => {
   });
 
   test('checkout dialog has URL input', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
-    });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    const urlInput = page
-      .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')
-      .first();
-    if ((await urlInput.count()) > 0) {
-      await expect(urlInput).toBeVisible();
-    }
-
-    await page.getByTestId('modal-close-button').click();
+    const dialog = await AddRepoModal.openCheckout(page);
+    await expect(dialog.urlInput).toBeEditable();
   });
 
   test('checkout dialog has depth selector', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
-    });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    const depthSelect = page.locator('.modal select').first();
-    if ((await depthSelect.count()) > 0) {
-      await expect(depthSelect).toBeVisible();
-    }
-
-    await page.getByTestId('modal-close-button').click();
+    const dialog = await AddRepoModal.openCheckout(page);
+    await expect(dialog.modal.getByLabel('Checkout depth')).toHaveValue('infinity');
   });
 });
 
 test.describe('Sparse Checkout - ChooseItemsDialog', () => {
-  let appPage: AppPage;
-
-  test.beforeEach(async ({ page }) => {
-    appPage = new AppPage(page);
-    await appPage.waitForReady();
-  });
-
   test('Choose items button appears when URL is entered', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
-    });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    const urlInput = page
-      .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')
-      .first();
-    if ((await urlInput.count()) > 0) {
-      await urlInput.fill('https://svn.apache.org/repos/asf/subversion/trunk');
-      await page.waitForTimeout(300);
-    }
-
+    const dialog = await AddRepoModal.openCheckout(page);
+    const choose = dialog.modal.getByRole('button', { name: /Choose items/ });
+    await expect(choose).toBeHidden();
+    await dialog.enterUrl('https://example.test/svn/trunk');
+    await expect(choose).toBeVisible();
     await page.screenshot({ path: 'tests/results/sparse-02-url-entered.png' });
-
-    const chooseButton = page.locator('button:has-text("Choose items")');
-    const count = await chooseButton.count();
-
-    expect(count).toBeGreaterThanOrEqual(0);
-
-    await page.getByTestId('modal-close-button').click();
   });
 
-  test('Clicking Choose items opens item picker dialog', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', {
-      state: 'visible',
-      timeout: 5000,
+  test('Clicking Choose items opens item picker dialog', async ({ electronApp, page }) => {
+    await electronApp.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('svn:list');
+      ipcMain.handle('svn:list', (_event, path: string) => ({ path, entries: [] }));
     });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    const urlInput = page
-      .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')
-      .first();
-    if ((await urlInput.count()) > 0) {
-      await urlInput.fill('https://svn.apache.org/repos/asf/subversion/trunk');
-      await page.waitForTimeout(300);
-    }
-
-    const chooseButton = page.locator('button:has-text("Choose items")');
-    if ((await chooseButton.count()) > 0) {
-      await chooseButton.click();
-
-      // Wait for the Choose Items dialog to appear (SVN list command takes time)
-      const chooseItemsTitle = page.locator('h2.modal-title:has-text("Choose Items")');
-      await chooseItemsTitle.waitFor({ state: 'visible', timeout: 30000 });
-
-      await page.screenshot({
-        path: 'tests/results/sparse-03-choose-items-dialog.png',
-      });
-
-      // Verify the dialog title
-      const title = await chooseItemsTitle.textContent();
-      expect(title).toContain('Choose Items to Checkout');
-
-      // Close the dialog
-      const cancelButton = page
-        .locator(
-          '.modal:has(h2.modal-title:has-text("Choose Items")) .modal-footer button:has-text("Cancel")'
-        )
-        .first();
-      if ((await cancelButton.count()) > 0) {
-        await cancelButton.click();
-      }
-    }
-
-    await page.getByTestId('modal-close-button').click();
+    const dialog = await AddRepoModal.openCheckout(page);
+    await dialog.enterUrl('https://example.test/svn/trunk');
+    await dialog.modal.getByRole('button', { name: /Choose items/ }).click();
+    const title = page.getByRole('heading', { name: 'Choose Items to Checkout' });
+    await expect(title).toBeVisible();
+    await page.screenshot({ path: 'tests/results/sparse-03-choose-items-dialog.png' });
+    await page.locator('.modal').filter({ has: title }).getByRole('button', { name: 'Cancel' }).click();
+    await expect(title).toBeHidden();
   });
 });
 

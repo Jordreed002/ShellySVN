@@ -5,7 +5,7 @@ import { test, expect } from '../helpers/electron-fixture';
  * runner and local macOS — so the platform never has to be forced. It verifies
  * the platform flows end-to-end through the built app: the main process runs on
  * darwin, the app:getPlatform IPC reaches the renderer as 'darwin', and a
- * browser window is created and shown. This complements the unit-level macOS
+ * browser window is created in the requested mode. This complements the unit-level macOS
  * suites with a real launch against the packaged main process.
  */
 test.describe('macOS integration', () => {
@@ -27,18 +27,9 @@ test.describe('macOS integration', () => {
     expect(platform).toBe('darwin');
   });
 
-  test('creates a visible browser window with non-zero bounds', async ({ electronApp }) => {
-    await electronApp.firstWindow(); // createWindow() runs in app.whenReady; wait for it
-
-    // The window is created with show:false and shown on ready-to-show.
-    await expect
-      .poll(async () =>
-        electronApp.evaluate(({ BrowserWindow }) => {
-          const first = BrowserWindow.getAllWindows()[0];
-          return first ? first.isVisible() : false;
-        })
-      )
-      .toBe(true);
+  test('creates a browser window with non-zero bounds', async ({ electronApp, page, headless }) => {
+    const nativeWindow = await electronApp.browserWindow(page);
+    await expect.poll(() => nativeWindow.evaluate((win) => win.isVisible())).toBe(!headless);
 
     const state = await electronApp.evaluate(({ BrowserWindow }) => {
       const windows = BrowserWindow.getAllWindows();

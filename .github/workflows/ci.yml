@@ -269,8 +269,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Exercise native window visibility on the hosted Mac as well as hidden captures.
           - suite: functional
-            args: --grep-invert "Visual regression"
+            args: --headed --grep-invert "Visual regression"
           - suite: visual
             args: --grep "Visual regression" --retries=0
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -35,7 +35,8 @@ bun run verify                       # everything (see package.json "verify")
 bun run typecheck                    # route tree generation + tsc -b --noEmit
 bun run test:unit                    # vitest run
 bunx vitest run path/to/file.test.ts # a single test file
-bun run test:e2e                     # Playwright (tests/playwright.config.ts)
+bun run test:e2e                     # Playwright with hidden Electron windows
+bun run test:e2e --headed            # Show Electron windows for debugging
 bun run test:e2e:ui                  # Playwright interactive UI
 bun run verify:svn-workflows         # IPC contract + workflow scripts + "real" vitest config
 ```

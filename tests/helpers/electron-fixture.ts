@@ -26,9 +26,8 @@ type ElectronTestFixtures = {
  * ```
  */
 export const test = base.extend<ElectronTestFixtures>({
-  // Launch Electron app once per worker
-  // oxlint-disable-next-line no-empty-pattern
-  electronApp: async ({}, use) => {
+  // Launch a separate app and profile for each test.
+  electronApp: async ({ headless }, use) => {
     // Path to the built Electron main process
     const mainPath = join(process.cwd(), 'out', 'main', 'index.js');
     // Unix-domain sockets have a short path limit on macOS. Keep the profile
@@ -39,7 +38,11 @@ export const test = base.extend<ElectronTestFixtures>({
 
     // Launch the Electron app
     const electronApp = await electron.launch({
-      args: [mainPath, `--user-data-dir=${userDataPath}`],
+      args: [
+        mainPath,
+        `--user-data-dir=${userDataPath}`,
+        ...(headless ? ['--shelly-e2e-hidden'] : []),
+      ],
       env: {
         ...env,
         NODE_ENV: 'test',

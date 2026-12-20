@@ -14,9 +14,11 @@ test.describe('App Launch', () => {
     appPage = new AppPage(page);
   });
 
-  test('should launch and show welcome screen', async ({ page }) => {
+  test('should launch and show welcome screen', async ({ page, electronApp, headless }) => {
     // Wait for the app to be ready
     await appPage.waitForReady();
+    const nativeWindow = await electronApp.browserWindow(page);
+    await expect.poll(() => nativeWindow.evaluate((win) => win.isVisible())).toBe(!headless);
 
     // Verify the root element exists
     await expect(page.locator('#root')).toBeVisible();

@@ -1,3 +1,4 @@
+import { AddRepoModal } from '../page-objects/ModalPage';
 import { test, expect } from '../helpers/electron-fixture';
 import { AppPage } from '../page-objects/AppPage';
 
@@ -211,30 +212,11 @@ test.describe('Authentication - During SVN Operations', () => {
     await appPage.waitForReady();
   });
 
-  test('auth prompt appears for protected repositories', async ({ page }) => {
-    // Navigate to checkout dialog
-    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
-    await page.waitForSelector('.modal-overlay', { state: 'visible', timeout: 5000 });
-
-    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
-
-    // Enter a protected repository URL (this would trigger auth in real scenario)
-    const urlInput = page
-      .locator('.modal input[placeholder*="URL"], .modal input[placeholder*="svn"]')
-      .first();
-
-    if ((await urlInput.count()) > 0) {
-      // Enter a URL that would require authentication
-      await urlInput.fill('https://svn.example.com/protected/repo');
-      await page.waitForTimeout(300);
-
-      // In a real test, clicking checkout would trigger auth dialog
-      // For now, we just verify the UI accepts the input
-      const value = await urlInput.inputValue();
-      expect(value).toContain('https://svn.example.com');
-    }
-
-    await page.getByTestId('modal-close-button').click();
+  test('checkout accepts a protected repository URL', async ({ page }) => {
+    const dialog = await AddRepoModal.openCheckout(page);
+    const url = 'https://example.test/protected/repo';
+    await dialog.enterUrl(url);
+    await expect(dialog.urlInput).toHaveValue(url);
   });
 
   test('auth credentials are remembered option', async ({ page }) => {

@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/electron-fixture';
 import type { ElectronApplication } from '@playwright/test';
 import { capture, stabilize } from '../helpers/visual-helpers';
+import { mockDirectoryListing } from '../helpers/mock-ipc';
 
 /*
  * Visual regression baselines for the core screens (#132).
@@ -110,14 +111,14 @@ test.describe('Visual regression — core screens', () => {
     await capture(page, 'home');
   });
 
-  test('files screen without a working copy', async ({ page }) => {
-    await page
-      .getByTestId('sidebar-ready')
-      .getByRole('link', { name: 'Files', exact: true })
-      .click();
-    await page.waitForURL(/\/files/, { timeout: 10000 });
-    await expect(page.locator('main')).toBeVisible();
-    await page.waitForTimeout(500);
+  test('files screen without a working copy', async ({ electronApp, page }) => {
+    // The Files screen starts in the user's home folder. Never snapshot its contents.
+    await mockDirectoryListing(electronApp, []);
+    const folder = process.platform === 'win32' ? 'C:\\Projects' : '/Projects';
+    await page.evaluate((path) => {
+      window.location.hash = `#/files?path=${encodeURIComponent(path)}`;
+    }, folder);
+    await expect(page.getByText('Projects', { exact: true }).first()).toBeVisible();
     await capture(page, 'files-empty');
   });
 

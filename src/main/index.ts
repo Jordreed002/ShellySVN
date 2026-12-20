@@ -137,6 +137,7 @@ async function createWindow(): Promise<void> {
   // Restore the per-monitor persisted geometry (#5): bounds are saved keyed by
   // display id; a missing monitor or off-screen bounds fall back to defaults.
   const geometry = await restoreMainWindowGeometry();
+  const hiddenTest = !app.isPackaged && process.argv.includes('--shelly-e2e-hidden');
 
   // Create the browser window
   mainWindow = new BrowserWindow({
@@ -158,6 +159,9 @@ async function createWindow(): Promise<void> {
           trafficLightPosition: { x: 15, y: 10 },
         }),
     webPreferences: {
+      // Hidden Playwright windows still need animation frames and timers.
+      offscreen: hiddenTest,
+      backgroundThrottling: !hiddenTest,
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
@@ -166,12 +170,11 @@ async function createWindow(): Promise<void> {
     },
   });
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow?.show();
-  });
-
-  if (geometry.maximized) {
-    mainWindow.maximize();
+  if (!hiddenTest) {
+    mainWindow.on('ready-to-show', () => {
+      mainWindow?.show();
+    });
+    if (geometry.maximized) mainWindow.maximize();
   }
 
   // Save bounds (debounced on move/resize, flushed on close), keyed by display.
