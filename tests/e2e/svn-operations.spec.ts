@@ -28,7 +28,7 @@ test.describe('SVN Operations - Checkout', () => {
 
   test('checkout dialog opens from Add Repository button', async ({ page }) => {
     // Click Add Repository button
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
 
     // Wait for modal to appear
     await page.waitForSelector('.modal-overlay', {
@@ -52,18 +52,13 @@ test.describe('SVN Operations - Checkout', () => {
   });
 
   test('checkout dialog has required form fields', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    // Switch to Checkout tab if present
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     // Check for URL input field
     const urlInput = page
@@ -85,18 +80,13 @@ test.describe('SVN Operations - Checkout', () => {
   });
 
   test('checkout dialog validates empty URL', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    // Switch to Checkout tab if present
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     // Try to checkout without entering URL
     const checkoutButton = page

@@ -42,6 +42,7 @@ export interface EmptyStateProps {
   variant?: 'panel' | 'section';
   /** id for the heading (for aria-labelledby on a wrapping section). */
   titleId?: string;
+  heading?: 'h2' | 'h3';
   /** Extra classes on the root. */
   className?: string;
 }
@@ -56,6 +57,7 @@ export function EmptyState({
   hint,
   variant = 'panel',
   titleId,
+  heading: Heading = 'h3',
   className = '',
 }: EmptyStateProps) {
   const actions =
@@ -78,9 +80,9 @@ export function EmptyState({
     return (
       <div className={`px-4 py-8 text-center ${className}`}>
         {head}
-        <h3 id={titleId} className="text-14 font-semibold tracking-tight text-text">
+        <Heading id={titleId} className="text-14 font-semibold tracking-tight text-text">
           {title}
-        </h3>
+        </Heading>
         {description && (
           <p className="mx-auto mt-1 max-w-prose text-12.5 leading-relaxed text-text-secondary">
             {description}
@@ -99,9 +101,9 @@ export function EmptyState({
       className={`flex flex-1 flex-col items-center justify-center px-6 text-center ${className}`}
     >
       {head}
-      <h3 id={titleId} className="text-14 font-semibold tracking-tight text-text">
+      <Heading id={titleId} className="text-14 font-semibold tracking-tight text-text">
         {title}
-      </h3>
+      </Heading>
       {description && (
         <p className="mt-1 max-w-xs text-12.5 leading-relaxed text-text-muted">{description}</p>
       )}

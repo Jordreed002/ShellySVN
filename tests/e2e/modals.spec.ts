@@ -80,7 +80,7 @@ test.describe('Modal Dialogs', () => {
 
     // Click overlay to close
     const overlay = page.locator('.modal-overlay');
-    await overlay.click({ position: { x: 10, y: 10 } });
+    await overlay.click({ position: { x: 5, y: 100 } });
 
     // Verify modal is closed
     await page.waitForSelector('.modal-overlay', { state: 'hidden', timeout: 5000 });

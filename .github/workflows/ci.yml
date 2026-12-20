@@ -261,10 +261,18 @@ jobs:
   # E2E Tests (only on main/master push)
   # ============================================
   e2e-tests:
-    name: E2E Tests
+    name: E2E Tests (${{ matrix.suite }})
     runs-on: macos-15
     timeout-minutes: 30
-    needs: [lint-and-typecheck, unit-tests]
+    needs: clean-install
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: functional
+            args: --grep-invert "Visual regression"
+          - suite: visual
+            args: --grep "Visual regression" --retries=0
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
@@ -289,6 +297,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install SVN toolchain
+        run: svn --version --quiet && svnadmin --version --quiet || brew install subversion
+
       - name: Build app for testing
         run: bun run build
 
@@ -296,7 +307,7 @@ jobs:
         run: bun run playwright install chromium
 
       - name: Run E2E tests
-        run: bun run test:e2e
+        run: bun run test:e2e ${{ matrix.args }}
         env:
           CI: true
 
@@ -304,8 +315,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: e2e-test-results
-          path: tests/results/
+          name: e2e-test-results-${{ matrix.suite }}
+          path: |
+            tests/results/
+            tests/tests/results/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -313,7 +326,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: e2e-test-report
+          name: e2e-test-report-${{ matrix.suite }}
           path: tests/report/
           if-no-files-found: ignore
           retention-days: 7

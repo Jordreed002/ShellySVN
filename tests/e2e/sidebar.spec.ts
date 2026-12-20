@@ -74,7 +74,7 @@ test.describe('Sidebar Navigation', () => {
     await repositoriesHeader.waitFor({ state: 'visible', timeout: 10000 });
 
     // The + button sits in the "Working copies" section heading.
-    const addButton = page.locator('aside button[title="Add repository"]');
+    const addButton = page.getByRole('button', { name: 'Add working copy', exact: true });
 
     // Wait for the button to be visible with a timeout
     await expect(addButton).toBeVisible({ timeout: 10000 });

@@ -10,7 +10,7 @@ test.describe('Sparse Checkout - Basic UI', () => {
   });
 
   test('can open checkout dialog via Add Repository', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
@@ -31,17 +31,13 @@ test.describe('Sparse Checkout - Basic UI', () => {
   });
 
   test('checkout dialog has URL input', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     const urlInput = page
       .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')
@@ -54,17 +50,13 @@ test.describe('Sparse Checkout - Basic UI', () => {
   });
 
   test('checkout dialog has depth selector', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     const depthSelect = page.locator('.modal select').first();
     if ((await depthSelect.count()) > 0) {
@@ -84,17 +76,13 @@ test.describe('Sparse Checkout - ChooseItemsDialog', () => {
   });
 
   test('Choose items button appears when URL is entered', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     const urlInput = page
       .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')
@@ -115,17 +103,13 @@ test.describe('Sparse Checkout - ChooseItemsDialog', () => {
   });
 
   test('Clicking Choose items opens item picker dialog', async ({ page }) => {
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,
     });
 
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     const urlInput = page
       .locator('.modal input[placeholder*="svn"], .modal input[placeholder*="URL"]')

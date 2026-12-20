@@ -33,7 +33,7 @@ test.describe('Keyboard interactions', () => {
     await expect(overlay).toBeVisible({ timeout: 5000 });
 
     // Stay below Electron's draggable titlebar while clicking outside the panel.
-    await overlay.click({ position: { x: 100, y: 100 } });
+    await overlay.click({ position: { x: 5, y: 100 } });
 
     await expect(overlay).toBeHidden({ timeout: 3000 });
   });

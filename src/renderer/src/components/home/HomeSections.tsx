@@ -491,6 +491,7 @@ export function EmptyBriefing({ onOpen, onCheckout, showChecklistLink }: EmptyBr
         illustration={<ShellMark className="h-7 w-7 text-text-muted" />}
         title="No working copies yet"
         titleId="home-first-run"
+        heading="h2"
         variant="section"
         description={
           <>

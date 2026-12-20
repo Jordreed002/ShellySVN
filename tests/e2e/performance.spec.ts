@@ -142,7 +142,7 @@ test.describe('Performance smoke coverage', () => {
     if ((await page.getByTestId('browse-button').count()) > 0) {
       await page.getByTestId('browse-button').click();
     } else {
-      await page.locator('aside button[title="Add repository"]').click();
+      await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     }
     await page.locator('.modal button:has-text("Browse")').click();
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -178,7 +178,7 @@ test.describe('Performance smoke coverage', () => {
     page,
   }) => {
     await mockLargeRepositoryTree(electronApp, LARGE_TREE_COUNT);
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', {
       state: 'visible',
       timeout: 5000,

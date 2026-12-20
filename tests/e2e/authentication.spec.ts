@@ -213,14 +213,10 @@ test.describe('Authentication - During SVN Operations', () => {
 
   test('auth prompt appears for protected repositories', async ({ page }) => {
     // Navigate to checkout dialog
-    await page.locator('aside button[title="Add repository"]').click();
+    await page.getByRole('button', { name: 'Add working copy', exact: true }).click();
     await page.waitForSelector('.modal-overlay', { state: 'visible', timeout: 5000 });
 
-    const checkoutTab = page.locator('.modal button:has-text("Checkout")').first();
-    if ((await checkoutTab.count()) > 0) {
-      await checkoutTab.click();
-      await page.waitForTimeout(200);
-    }
+    await page.getByRole('button', { name: 'Check out from URL', exact: true }).click();
 
     // Enter a protected repository URL (this would trigger auth in real scenario)
     const urlInput = page

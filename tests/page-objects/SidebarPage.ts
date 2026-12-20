@@ -17,7 +17,7 @@ export class SidebarPage {
     this.page = page;
     this.container = page.getByTestId('sidebar-ready');
     this.titleBar = this.container.locator('.h-\\[--titlebar-height\\]').first();
-    this.addButton = this.container.locator('button[title="Add repository"]').first();
+    this.addButton = this.container.getByRole('button', { name: 'Add working copy', exact: true });
     this.searchInput = this.container.locator('input[placeholder*="Search"]').first();
     this.settingsButton = this.container
       .locator('button:has(svg[class*="Settings"]), button')

@@ -4,6 +4,9 @@
 
 :root {
   color-scheme: dark;
+  --font-body: 'Plus Jakarta Sans Variable';
+  --font-display: 'Bricolage Grotesque Variable';
+  --font-mono: 'Geist Mono Variable';
 
   /* ShellySVN palette — pulled from the app: indigo accent on cool dark blue */
   --background: #0a0b11;

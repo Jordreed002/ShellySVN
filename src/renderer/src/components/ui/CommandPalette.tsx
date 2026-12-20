@@ -1137,7 +1137,7 @@ export function CommandPalette({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className={`text-sm font-medium truncate ${isSelected ? 'text-accent' : 'text-text'}`}
+              className="text-sm font-medium truncate text-text"
             >
               {cmd.title}
             </span>

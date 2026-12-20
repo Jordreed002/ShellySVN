@@ -46,6 +46,15 @@ export async function stabilize(electronApp: ElectronApplication, page: Page): P
     }
   }, WINDOW_BOUNDS);
 
+  // macOS can clamp the window to the available desktop. Pin the renderer
+  // viewport independently so Retina and virtual displays capture the same pixels.
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setDeviceMetricsOverride', {
+    ...WINDOW_BOUNDS,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
   // Settings-dependent chrome first: the status bar attaches and every lazy
   // skeleton resolves only once the store reads land. The onboarding
   // tutorial's visibility is decided by the same reads, so by the time these

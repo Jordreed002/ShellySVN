@@ -8,18 +8,8 @@ import { capture, stabilize } from '../helpers/visual-helpers';
  * ─────────────────────────────────────────────────────────────────────────────
  * CROSS-OS / CROSS-MACHINE CAVEAT — read before touching baselines
  * ─────────────────────────────────────────────────────────────────────────────
- * The baselines in `visual-regression.spec.ts-snapshots/` were generated on
- * macOS arm64 (the same runner family the `e2e-tests` CI job uses, macos-14).
- * Pixel comparisons are sensitive to:
- *
- *   - font availability and hinting (SF Pro on macOS vs whatever a Linux or
- *     Windows runner ships — Playwright suffixes snapshots per platform, so a
- *     non-darwin runner simply has no baseline yet and reports "snapshot
- *     missing" rather than a false diff);
- *   - device pixel ratio (a Retina host captures 2x PNGs; a CI virtual
- *     display usually captures 1x);
- *   - Chromium/Electron version drift between the machine that generated the
- *     baseline and the one comparing against it.
+ * Windows and macOS use separate baselines because system fonts, native
+ * chrome and keyboard shortcuts vary across platforms.
  *
  * Strategy, in order: masks for anything volatile (never brittle waits), a
  * 2% diff-pixel-ratio budget for anti-aliasing noise, and when a baseline is
@@ -28,13 +18,11 @@ import { capture, stabilize } from '../helpers/visual-helpers';
  *   bunx playwright test --config=tests/playwright.config.ts \
  *     tests/e2e/visual-regression.spec.ts --update-snapshots
  *
- * and commit the updated PNGs. Coordination request for CI (tracked under
- * #129/#132 follow-up): decide whether CI compares against the committed
- * darwin baselines or regenerates + uploads them as artifacts per platform.
+ * and review the updated PNGs before committing them.
  *
  * Determinism measures (shared with the working-copy spec via
  * tests/helpers/visual-helpers.ts):
- *   - fixed BrowserWindow bounds (1280x800) so layout never depends on the
+ *   - fixed 1280x800 viewport at 1x so layout never depends on the
  *     host screen;
  *   - `page.emulateMedia({ reducedMotion: 'reduce' })` — the app ships a
  *     prefers-reduced-motion kill-switch (see styles/global.css) that stops
