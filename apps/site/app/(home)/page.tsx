@@ -85,9 +85,9 @@ export default function HomePage() {
           <div className="app-shot">
             <img
               src="/screenshots/shellysvn-app.png"
-              alt="ShellySVN desktop application — repositories sidebar, working copy actions, and bundled Subversion client"
-              width={2936}
-              height={1936}
+              alt="ShellySVN showing modified and unversioned files in the Atlas working copy"
+              width={1440}
+              height={900}
               loading="eager"
             />
           </div>

@@ -1,9 +1,8 @@
 const annotations = [
-  { label: 'Multi-repository workspace', x: '8%', y: '14%' },
-  { label: 'Repo browser · history · diff', x: '8%', y: '40%' },
-  { label: 'Drag-to-open working copies', x: '52%', y: '32%' },
-  { label: 'Everyday verbs, one click', x: '52%', y: '70%' },
-  { label: 'Bundled Subversion 1.14', x: '8%', y: '88%' },
+  { label: 'Working copies', x: '3%', y: '27%' },
+  { label: 'Folder tree', x: '21%', y: '38%' },
+  { label: 'Update and commit', x: '72%', y: '10%' },
+  { label: 'File status', x: '74%', y: '66%' },
 ];
 
 export function AnnotatedScreenshot() {
@@ -12,9 +11,9 @@ export function AnnotatedScreenshot() {
       <div className="app-shot relative">
         <img
           src="/screenshots/shellysvn-app.png"
-          alt="ShellySVN desktop application — repositories sidebar, working copy actions, and bundled Subversion client"
-          width={2936}
-          height={1936}
+          alt="ShellySVN showing modified and unversioned files in the Atlas working copy"
+          width={1440}
+          height={900}
           loading="eager"
         />
         <div className="pointer-events-none absolute inset-0 hidden md:block">

@@ -13,6 +13,10 @@ _Modern SVN workflows for Windows, macOS, and Linux_
 
 [Features](#features) | [Release status](#release-status) | [Getting started](#getting-started) | [Architecture](#architecture) | [Contributing](#contributing)
 
+[![ShellySVN revision graph on a laptop](docs/media/stock/laptop.jpg)](docs/media/screenshots/revision-graph.png)
+
+[Working copy](docs/media/screenshots/working-copy.png) · [Light mode](docs/media/screenshots/working-copy-light.png) · [Commit dialog](docs/media/screenshots/commit.png) · [History](docs/media/screenshots/history.png) · [Desktop preview](docs/media/stock/desktop.jpg)
+
 </div>
 
 ---
@@ -28,8 +32,7 @@ Release packages are designed to carry their own SVN command-line client and the
 `shelly-engine` helper, so end users do not need a separate SVN installation. Packaging fails when
 the target binaries are missing, placeholders, non-executable, or fail their version checks.
 
-The repository is currently on the **1.1.0-beta.2** development line. The next candidate is focused
-on release hardening rather than expanding the SVN feature surface.
+[ShellySVN 1.2.0-beta.1](https://github.com/Jordreed002/ShellySVN/releases/tag/v1.2.0-beta.1) is available for testing.
 
 ## Features
 

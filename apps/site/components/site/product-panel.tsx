@@ -19,10 +19,10 @@ export function ProductPanel() {
       <div className="section-frame relative overflow-hidden rounded-3xl p-3 sm:p-4">
         <div className="app-shot">
           <img
-            src="/screenshots/shellysvn-app.png"
-            alt="ShellySVN home view showing repositories, quick access, and working copy actions"
-            width={2936}
-            height={1936}
+            src="/screenshots/working-copy-light.png"
+            alt="ShellySVN showing modified and unversioned files in the Atlas working copy"
+            width={1440}
+            height={808}
             loading="lazy"
           />
         </div>
