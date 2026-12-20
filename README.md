@@ -13,9 +13,9 @@ _Modern SVN workflows for Windows, macOS, and Linux_
 
 [Features](#features) | [Release status](#release-status) | [Getting started](#getting-started) | [Architecture](#architecture) | [Contributing](#contributing)
 
-[![ShellySVN revision graph on a laptop](docs/media/stock/laptop.jpg)](docs/media/screenshots/revision-graph.png)
+[![ShellySVN working copy showing modified and unversioned files](docs/media/screenshots/working-copy.png)](docs/media/screenshots/working-copy.png)
 
-[Working copy](docs/media/screenshots/working-copy.png) · [Light mode](docs/media/screenshots/working-copy-light.png) · [Commit dialog](docs/media/screenshots/commit.png) · [History](docs/media/screenshots/history.png) · [Desktop preview](docs/media/stock/desktop.jpg)
+[Working copy](docs/media/screenshots/working-copy.png) · [Light mode](docs/media/screenshots/working-copy-light.png) · [Commit dialog](docs/media/screenshots/commit.png) · [History](docs/media/screenshots/history.png) · [Revision graph](docs/media/screenshots/revision-graph.png) ? [Laptop preview](docs/media/stock/laptop.jpg) ? [Desktop preview](docs/media/stock/desktop.jpg)
 
 </div>
 
