@@ -88,9 +88,8 @@ have actually been published.
   artifact is published, but Linux file-manager integration is not in the current parity target.
 - A public stable Windows/macOS release requires signed artifacts. macOS builds must also be
   notarized and stapled, and all three Windows/macOS architectures must pass clean-machine checks.
-- Those signing and clean-machine gates are not yet recorded as complete in the repository's
-  [production release checklist](.spec/production-release-blockers.md). Treat beta and release-
-  candidate artifacts according to their accompanying release notes.
+- Signing and clean-machine verification remain open. Check the release notes for each beta
+  or release candidate.
 - The complete replacement-critical SVN workflow matrix still needs verification against signed,
   packaged release candidates. The development test suite already exercises those workflows
   against disposable real repositories.

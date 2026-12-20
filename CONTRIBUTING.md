@@ -2,9 +2,7 @@
 
 ShellySVN is a cross-platform Electron SVN client (renderer / preload / main)
 with a shared types package, a Bun-compiled logic engine, and a Next.js docs
-site. Read [`CLAUDE.md`](./CLAUDE.md) for the condensed project map and
-[`docs/architecture.md`](./docs/architecture.md) for the layered view before
-diving in.
+site. Read [`CLAUDE.md`](./CLAUDE.md) for the project map.
 
 ## Setup
 
@@ -58,8 +56,7 @@ bun run svn:lab:reset   # tear down + remove volumes
 ```
 
 There is also a local test server (`svn:test-server:start|stop|status|reset`)
-and a probe (`svn:work-server:probe`). Background on the lab design lives in
-[`docs/svn-compatibility-lab.md`](./docs/svn-compatibility-lab.md).
+and a probe (`svn:work-server:probe`).
 
 ## Code conventions
 
@@ -89,7 +86,7 @@ and a probe (`svn:work-server:probe`). Background on the lab design lives in
 - User-facing docs: MDX under `apps/site/content/docs/` (fumadocs; frontmatter
   carries `title`, `description`, `category`, `status`, `lastReviewed`). Keep
   new pages listed in the folder's `meta.json`.
-- Contributor/engineering docs: plain markdown under `docs/`.
+- Keep contributor guidance in this file.
 - `CHANGELOG.md` is append-only.
 
 ## Release flow
@@ -105,8 +102,7 @@ user-visible changes — never rewrite history in it.
 
 ## Two-track coordination (summary)
 
-Work is organized in two parallel tracks (full protocol in
-[`docs/beta-plan.md`](./docs/beta-plan.md)):
+The two tracks divide responsibility as follows.
 
 - **Track A — Platform & Trust**: security foundation, robustness, SVN
   backends, release engineering.

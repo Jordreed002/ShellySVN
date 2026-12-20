@@ -7,7 +7,7 @@ import { SidebarPage } from '../page-objects/SidebarPage';
  *
  * Unlike the structural specs ("button is accessible"), these chain multiple
  * steps into a real journey and assert the *outcome* of each leg. They cover the
- * highest-value gaps identified in docs/test-strategy/user-journeys.md:
+ * following workflows.
  *
  *   J1  — A first run with zero config reaches a stable Home without crashing,
  *         and the primary navigation actually moves between routes.

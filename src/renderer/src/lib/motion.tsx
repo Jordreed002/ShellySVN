@@ -14,7 +14,7 @@ import {
  * We use Framer Motion's `LazyMotion` with a *lazily loaded* feature bundle so
  * the always-resident app shell only pays for the tiny `m` core in the initial
  * renderer chunk (the `domAnimation` features ~15KB load on demand). This keeps
- * us under the renderer bundle budget (see .spec/performance-budgets.md).
+ * us under the renderer bundle budget.
  *
  * Because we run in `strict` mode, components MUST use `m.*` (e.g. `m.div`),
  * never `motion.*`.

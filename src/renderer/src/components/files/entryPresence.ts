@@ -22,8 +22,7 @@ import type { LocalPresence } from '../../features/repo-browser/types';
  *
  * `undefined` for everything else, deliberately: telling `full` from `sparse`
  * needs a checkout depth `svn info` does not report, and a presence nobody
- * measured is not a presence to print. See `SPEC.md`, "never print a confident
- * zero for something you did not measure".
+ * measured is not a presence to print.
  */
 export function entryPresence(
   entry: Pick<SvnStatusEntry, 'status'> | null | undefined

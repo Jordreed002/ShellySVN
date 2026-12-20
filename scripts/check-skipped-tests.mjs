@@ -5,8 +5,7 @@ const ROOTS = ['src', 'packages', 'tests'];
 const TEST_EXTENSIONS = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
 const SKIP_PATTERN = /\b(?:describe|suite|it|test)\.(skipIf|runIf|skip)\b/g;
 
-// This is intentionally an exact inventory. Removing a skip is good, but its inventory entry must
-// be removed in the same change so .spec/skipped-tests.md cannot drift from the executable guard.
+// Update the exact inventory in the same change as any added or removed skip.
 const APPROVED_INVENTORY = new Map([
   ['src/integration/__tests__/svn-restore-excluded.real.test.ts', { runIf: 1 }],
   ['src/main/ipc/__tests__/background-status-scan.test.ts', { skipIf: 1 }],
@@ -108,7 +107,7 @@ for (const file of [...inventoriedFiles].toSorted()) {
 }
 
 if (violations.length > 0) {
-  console.error('Skipped-test usage does not match the exact inventory in .spec/skipped-tests.md.');
+  console.error('Skipped-test usage does not match the approved inventory in scripts/check-skipped-tests.mjs.');
   console.error('Triage the test and update the executable and documented inventories together.');
   console.error(violations.join('\n'));
   if (locations.length > 0) {

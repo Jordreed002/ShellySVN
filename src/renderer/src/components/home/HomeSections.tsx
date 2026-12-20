@@ -5,7 +5,7 @@
  * `window.api`, no router state beyond the links it is told to render — so the
  * route stays the only place that knows where a number came from.
  *
- * Layout language (docs/design-direction.md): flat rows on hairlines, one
+ * Layout language: flat rows on hairlines, one
  * quiet bordered surface for the working copy the page leads with, Archivo for
  * prose and JetBrains Mono only for paths, revisions and commands.
  */

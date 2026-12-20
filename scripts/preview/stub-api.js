@@ -10,8 +10,6 @@
  * It is injected as an inline `<script>` in `<head>`, before the bundle runs.
  * Unknown calls resolve to `undefined` rather than throwing, so a route that
  * reaches for something not modelled here degrades instead of white-screening.
- *
- * See `scripts/preview/README.md`.
  */
 (function () {
   const ROOT = 'svn://demo/atlas';
